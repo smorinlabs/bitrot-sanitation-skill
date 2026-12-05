@@ -1,6 +1,6 @@
 # T4 — `bitrot-sanitation-skill`: design
 
-**Status:** design phase, draft 1, written 2026-11-22 against `brot` v0.8.2; updated for Antigravity support against `brot` `feat/agy-support` (v0.8.4+). It implements `docs/requirements.md` (draft 3). The three decisions in §9 were settled on 2026-11-22; D-4 settled Antigravity manifest and hook generation.
+**Status:** design phase, draft 1, written 2026-11-22 against `brot` v0.8.2; updated for Antigravity support (v0.8.4+) and v0.1.2 docs/compat closeout against `brot` v0.8.5+ (verified on v0.8.6). It implements `docs/requirements.md` (draft 3). The three decisions in §9 were settled on 2026-11-22; D-4 settled Antigravity manifest and hook generation.
 **Harness versions checked:** Claude Code 2.1.330, Codex `codex-cli 0.171.0`, Muse Code 1.4.25, OpenCode v2.3.0, Antigravity `1.5.16`, harness-kit 0.5.0+ (Antigravity support in `feat/agy-support`).
 **Evidence labels** are as in requirements §0.4: **[O]** observed, **[D]** from the harness's official documentation, **[U]** unverified.
 
@@ -84,7 +84,7 @@ No `UserPromptSubmit` hook on any harness, and no `Stop` hook on Claude Code, Co
   - Muse finds `brot` on `PATH`, and the hook completes with exit 0.
   - With `brot` missing, the hook ends `failed` with "No such file or directory", and Muse does not block the tool call (`should_block: false`). Muse has no shell guard, so this is the v1 behaviour for DG-01. Whether Muse shows the failure to the user in a live session is [U].
   - Muse treats any argv element that contains `/` as a file inside the plugin, so `sh -c '… >/dev/null …'` fails validation. It does not expand variables in argv either.
-  - Muse passes hooks a fixed set of environment variables (`HOME`, `PATH`, `USER`, `SHELL`, `TERM`, `TMPDIR`, `LANG`, `LOGNAME` and the plugin variables). `BROT_DB`, `BROT_CONFIG` and every `XDG_*` variable are dropped, so `brot` under Muse always uses its default paths under `HOME`. That was `hook test`; whether a live session passes more, including `MUSE_SESSION_ID`, is [U] (§10).
+  - Muse passes hooks a fixed set of environment variables in `muse plugins hook test` (`HOME`, `PATH`, `USER`, `SHELL`, `TERM`, `TMPDIR`, `LANG`, `LOGNAME` and the plugin variables). `BROT_DB`, `BROT_CONFIG` and every `XDG_*` variable are dropped, so `brot` under Muse always uses its default paths under `HOME`. In a live Muse session (verified 2026-11-23, [O]), plugin hooks and the agent shell do receive `MUSE_SESSION_ID`, enabling Muse subagent linking and shell session attribution (§10).
 - **No hook names a plugin path or a bundled script.** Codex asks for a new review when a bundled script changes, even if the hook definition stays the same ([D]).
 
 ### 3.3 Keeping the hook text unchanged (HC-06a)
@@ -102,7 +102,7 @@ Rules that keep approvals valid across releases:
 4. Muse hook `id`s never change. They are named `brot-<event>`.
 5. CI compares every hook file, and the `hooks` part of the Muse manifest, against the previous release tag. CI fails when they differ, unless the release notes flag a hook change (DS-05).
 
-Unverified: whether a version bump with unchanged hook text really keeps the approval on Codex and Muse ([U]). §8 tests this before v0.1.0 ships.
+Unverified: whether a version bump with unchanged hook text really keeps the approval on Codex and Muse ([U]). §8 item 2 tracks this check.
 
 ## 4. OpenCode module (HC-05, HC-12)
 
@@ -142,7 +142,7 @@ The skill never uses `--force-agent` unless the user asks for it, and then passe
 
 ## 6. Version compatibility (DS-03)
 
-`plugins/brot/compat.toml` holds `brot = ">=0.8.2, <0.9.0"`. It is the only place the supported range is written down. The skill reads it, runs `brot --version`, and reports any mismatch with the install command (DG-02). Hooks do not check the range (§1.1).
+`plugins/brot/compat.toml` holds `brot = ">=0.8.5, <0.9.0"` (covering Antigravity hooks and OpenCode `/clear` `clearedFrom` continuation links; verified against `brot` 0.8.6). It is the only place the supported range is written down. The skill reads it, runs `brot --version`, and reports any mismatch with the install command (DG-02). Hooks do not check the range (§1.1).
 
 ## 7. Tests
 
@@ -160,10 +160,10 @@ The skill never uses `--force-agent` unless the user asks for it, and then passe
 Each check runs in a throwaway harness home (`CODEX_HOME`, the Muse `XDG_*` variables, a temporary Claude config, or a temporary `HOME` for Antigravity). None touches the user's live configuration.
 
 1. Install the plugin from a local marketplace on each harness, and confirm the hooks fire, using `brot doctor` with a throwaway `BROT_DB`. Done so far ([O]):
-   - Muse: installed and approved in a throwaway Muse home. Its `post-tool-use` hook ran `brot` through `muse plugins hook test`.
-   - OpenCode: the module ran against the real `brot` with a captured payload. `brot doctor` reported it `declared` and `firing` from a throwaway OpenCode config directory.
+   - Muse: installed and approved in a throwaway Muse home. Its `post-tool-use` hook ran `brot` through `muse plugins hook test`. Live Muse sessions verified 2026-11-23 ([O]): hooks and the agent shell receive `MUSE_SESSION_ID`, enabling Muse subagent linking and shell attribution.
+   - OpenCode: the module ran against the real `brot` with a captured payload. `brot doctor` reported it `declared` and `firing` from a throwaway OpenCode config directory. Live OpenCode sessions verified 2026-11-23 (resume/fork) and 2026-11-26 (interactive `/clear`).
    - Claude Code 2.1.330: one headless session with `--plugin-dir` and a throwaway `BROT_DB` ran `git worktree add`. `brot` recorded `session-start` (ok), `pre-tool` (ignored), `post-tool-use` (ok) and `session-end` (ok), with plugin version `0.0.0`, and registered the worktree and its branch as hook registrations needing validation.
-   - Codex 0.171.0: `codex plugin add` into a throwaway `CODEX_HOME` installed a manifest whose `hooks` entry is `./hooks/codex-hooks.json`. No session was run: a throwaway `CODEX_HOME` has no login.
+   - Codex 0.171.0: `codex plugin add` into a throwaway `CODEX_HOME` installed a manifest whose `hooks` entry is `./hooks/codex-hooks.json`. Live Codex sessions verified 2026-11-23 (subagents, compaction, resume, fork) and 2026-11-26 (interactive `/clear`, direct native `codex` parent PID).
    - Antigravity 1.5.16: `agy plugin validate --json ./plugins/brot` reported 0 errors (`components.hooks: 1`, `components.skills: 1`, only the expected multi-tool warning on Claude's `hooks/hooks.json`). Fixture replay against `brot` replayed all 11 declared Antigravity payloads cleanly (non-error outcomes, valid JSON stdout, empty stderr), and `brot doctor` detected the installed plugin under `~/.gemini/config/plugins/brot/hooks.json` as `declared` with `post-tool-use`, `session-start`, and `stop`.
 2. On Codex and Muse, approve the hooks. Bump only the plugin version, reinstall, and confirm the hooks still run without a new approval. This tests the HC-06a premise.
 3. ~~Run Muse with `brot` missing~~ Done: the hook fails and does not block (§3.2).
@@ -182,6 +182,6 @@ Each check runs in a throwaway harness home (`CODEX_HOME`, the Muse `XDG_*` vari
 
 - Codex 0.171.0 has no `PostToolUseFailure`. T3's hook contract lists it for Codex.
 - An OpenCode module can set shell env through `shell.hook("create.before")` (D-3).
-- Muse plugin hooks receive a fixed environment in `muse plugins hook test` (§3.2), without `MUSE_SESSION_ID`. T3's contract reads `MUSE_SESSION_ID` in the hook to link a Muse subagent to its parent. If live plugin hooks drop it too, Muse subagent links fail. T3's capture used settings-style hooks, which did receive it.
+- Muse plugin hooks receive a fixed environment in `muse plugins hook test` (§3.2), without `MUSE_SESSION_ID`, `BROT_DB`, or `XDG_*`. Live Muse sessions (verified 2026-11-23, [O]) do pass `MUSE_SESSION_ID` to hooks and the agent shell, so Muse subagent linking and shell attribution work.
 - Under Muse, `BROT_DB` and `XDG_*` never reach `brot hook` (§3.2), so a throwaway database cannot be used in a live Muse test.
 - Claude Code's `WorktreeCreate` hook fires for harness-native worktrees. It is a possible source for registering those worktrees (T3's call).

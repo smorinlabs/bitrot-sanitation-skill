@@ -45,11 +45,6 @@ claude plugin install brot@bitrot-sanitation-skill
 
 ## Codex
 
-> **Not yet tested in a live Codex session.** The Codex manifest points Codex
-> at `hooks/codex-hooks.json` (harness-kit `codex_hooks`), and an install into a
-> throwaway Codex home carried that entry. Please report what `brot doctor`
-> shows after your first session.
-
 ```sh
 codex plugin marketplace add smorinlabs/bitrot-sanitation-skill
 codex plugin add brot@bitrot-sanitation-skill
@@ -122,6 +117,11 @@ agy plugin validate ./plugins/brot   # 0 errors (warns only on Claude's hooks/ho
 
 Hook text must not change between releases unless the release notes flag it:
 Codex and Muse approve each hook by its definition. See `docs/design.md` §3.3.
+
+This repository uses the standalone `harness-kit` marketplace layout (home 5),
+which ordinarily follows the `<purpose>-harness` naming convention; the name
+`bitrot-sanitation-skill` is an intentional naming deviation kept to match the
+companion `bitrot-sanitation` CLI repository (see `docs/requirements.md` OQ-02).
 
 - Requirements: `docs/requirements.md`
 - Design: `docs/design.md`
