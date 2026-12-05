@@ -1,7 +1,7 @@
 # T4 — `bitrot-sanitation-skill`: design
 
 **Status:** design phase, draft 1, written 2026-11-22 against `brot` v0.8.2; updated for Antigravity support (v0.8.4+) and v0.1.2 docs/compat closeout against `brot` v0.8.5+ (verified on v0.8.6). It implements `docs/requirements.md` (draft 3). The three decisions in §9 were settled on 2026-11-22; D-4 settled Antigravity manifest and hook generation.
-**Harness versions checked:** Claude Code 2.1.330, Codex `codex-cli 0.171.0`, Muse Code 1.4.25, OpenCode v2.3.0, Antigravity `1.5.16`, harness-kit 0.5.0+ (Antigravity support in `feat/agy-support`).
+**Harness versions checked:** Claude Code 2.1.330, Codex `codex-cli 0.171.0`, Muse Code 1.4.25, OpenCode v2.3.0, Antigravity `1.5.16`, harness-kit `0.6.0` (with Antigravity support).
 **Evidence labels** are as in requirements §0.4: **[O]** observed, **[D]** from the harness's official documentation, **[U]** unverified.
 
 ## 1. What v1 ships
@@ -16,7 +16,7 @@ Every hook calls `brot hook <harness> <event>` with the payload on stdin (HC-06)
 
 ### 1.1 Deferred from v1
 
-These requirements depend on `brot` features that v0.8.2 does not have. v1 states each gap in the skill text. None is stubbed.
+These requirements depend on `brot` features that `0.8.x` does not have. v1 states each gap in the skill text. None is stubbed.
 
 | Requirement | Needs from `brot` | v1 behaviour |
 |---|---|---|
@@ -176,7 +176,7 @@ Each check runs in a throwaway harness home (`CODEX_HOME`, the Muse `XDG_*` vari
 | D-1 | How does the Codex manifest get its `hooks` key? harness-kit 0.4.0 cannot write it, and `plugin.meta.toml` rejects unknown keys | A: add an optional `codex_hooks` path to harness-kit (a separate PR in that repo), then generate. B: set `codex = false` and hand-maintain `.codex-plugin/plugin.json` | **Decided 2026-11-22 (owner): A.** Shipped in harness-kit v0.5.0 (`codex_hooks`); `plugin.meta.toml` sets `codex_hooks = "./hooks/codex-hooks.json"` |
 | D-2 | Muse rejects `matcher`, so a Muse `pre-tool` hook runs `brot` on every tool call | A: declare it. B: leave it out until Muse supports matchers | **Decided on evidence: A.** `brot hook muse pre-tool` measured 7.7 ms p50 and 8.9 ms p95 over 60 runs (2026-11-22, brot 0.8.2), far inside the 100 ms p95 budget of T3 `FR-HOOK-7` |
 | D-3 | OpenCode session ID for `brot` commands the agent runs (HC-12, T3 `FR-HOOK-4`) | A: inject `BROT_SESSION` as env. B: prefix the command, as HC-12 says. C: inject nothing and require OpenCode 2.3.0 or later, which sets `OPENCODE_SESSION_ID` itself | **Decided 2026-11-22 (owner): C.** v1 requires OpenCode 2.3.0 or later. The prefix can be added later without changing any other hook |
-| D-4 | How are Antigravity's `.antigravity-plugin/plugin.json`, plugin-root `hooks.json`, and repo-level `.agents/plugins.json` maintained? | A: extend harness-kit with Antigravity manifest + `antigravity_hooks` generation, then declare `antigravity_hooks = "./hooks/antigravity-hooks.json"` in `plugin.meta.toml`. B: hand-maintain all three Antigravity files alongside harness-kit | **Decided (A).** Implemented in `harness-kit` (`feat/agy-support`); `plugin.meta.toml` sets `antigravity_hooks = "./hooks/antigravity-hooks.json"` so `harness-kit gen --check` prevents drift across all generated manifests and `plugins/brot/hooks.json` |
+| D-4 | How are Antigravity's `.antigravity-plugin/plugin.json`, plugin-root `hooks.json`, and repo-level `.agents/plugins.json` maintained? | A: extend harness-kit with Antigravity manifest + `antigravity_hooks` generation, then declare `antigravity_hooks = "./hooks/antigravity-hooks.json"` in `plugin.meta.toml`. B: hand-maintain all three Antigravity files alongside harness-kit | **Decided (A).** Shipped in `harness-kit` `v0.6.0`; `plugin.meta.toml` sets `antigravity_hooks = "./hooks/antigravity-hooks.json"` so `harness-kit gen --check` prevents drift across all generated manifests and `plugins/brot/hooks.json` |
 
 ## 10. Notes for T3 (`brot`)
 

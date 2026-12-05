@@ -6,7 +6,7 @@
 
 ### Changed
 - Tightened the supported `brot` version floor in `plugins/brot/compat.toml` from `>=0.8.2, <0.9.0` to `>=0.8.5, <0.9.0` so it covers Antigravity hooks and OpenCode `/clear` `clearedFrom` continuation links (verified against `brot` 0.8.6).
-- Documentation closeout: removed the stale unverified-Codex caveat from `README.md`, documented the `bitrot-sanitation-skill` home-5 naming deviation (`docs/requirements.md` OQ-02), recorded Antigravity (`agy`) support from PR #11 in these release notes, and updated live-session verification notes in `docs/design.md`.
+- Documentation closeout: removed the stale unverified-Codex caveat from `README.md`, documented the `bitrot-sanitation-skill` home-5 naming deviation (`docs/requirements.md` OQ-02), backfilled Antigravity (`agy`) support shipped in v0.1.1 (PR #11; no new hooks in v0.1.2) in these release notes, and updated live-session verification notes in `docs/design.md`.
 
 ### Verified since v0.1.0
 - Codex, OpenCode, and Muse live sessions have been exercised (2026-11-23 and 2026-11-26): Codex and OpenCode hooks and `/clear` captures ran in live sessions, and live Muse sessions pass `MUSE_SESSION_ID` to plugin hooks and agent shells.
