@@ -1,5 +1,30 @@
 # Release notes
 
+## v0.2.0 (2026-12-16)
+
+**Hooks: Claude Code, Codex, and Muse hook definitions are unchanged (`HC-06a`). Antigravity adds `PreToolUse` (`run_command`).**
+- **Claude Code, Codex, and Muse:** zero changes to `hooks/hooks.json`, `hooks/codex-hooks.json`, or `.muse-plugin/plugin.json` `capabilities.hooks`. All Phase 2 hook features (`post-compact` context re-injection and the `[guard]` pre-tool raw-delete guard) execute inside already-declared hooks.
+- **Antigravity:** added `PreToolUse` (matcher `run_command`, calling `brot hook antigravity pre-tool` with missing-`brot` `{}` fallback) in `hooks/antigravity-hooks.json` / generated `hooks.json`. Antigravity has no hash-pinned hook approval.
+- **OpenCode:** updated `opencode/brot.js` to await `pre-tool` guard JSON (`warn`/`deny`/fail-open) and forward `session.compaction.ended` to `post-compact`.
+
+> **Upgrade & re-approval required on Codex and Muse (DS-05):** Because this plugin bundle release updates files under `plugins/brot/` (skill, references, `compat.toml`, OpenCode module, and Antigravity hooks), both Codex (`codex-cli 0.172.0` `trusted_content_hash`) and Muse (`1.4.25` `definition_hash` + Git marketplace `generations/<ts>/source`) require re-trusting / re-approving the plugin after upgrading:
+> - **Codex:** run `codex plugin marketplace upgrade bitrot-sanitation-skill && codex plugin add brot@bitrot-sanitation-skill`, then open `/hooks` in Codex and re-trust the brot hooks.
+> - **Muse:** run:
+>   ```sh
+>   muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot
+>   ```
+> - **Claude Code:** run `claude plugin marketplace update bitrot-sanitation-skill && claude plugin update brot@bitrot-sanitation-skill`.
+> - **Antigravity:** reinstall from the updated checkout (`agy plugin install ./bitrot-sanitation-skill/plugins/brot`).
+> - **OpenCode:** pull the updated checkout (symlinks pick up the updated `opencode/brot.js` and `skills/brot` automatically).
+> - **Database migration:** `brot 0.9.0` introduces schema v7; run `brot doctor --fix` once after upgrading `brot` from `0.8.x`.
+
+### Added & Changed
+- **Supported `brot` range (`DS-03`):** raised `plugins/brot/compat.toml` to `brot = ">=0.9.0, <0.10.0"`. Updated `SKILL.md` and `references/degraded-modes.md` to inspect `brot --version -o json` (`version`, `schema_version`, and `capabilities`: `post-compact-context`, `cleanup-policy`, `soft-delete-modes`, `pre-tool-guard`).
+- **Post-compaction context (`SL-04`, P21):** documented automatic `post-compact` context re-injection (bounded tracked objects, newly cleared blockers, and open blockers from stored rows with no background refresh) and wired `session.compaction.ended` → `brot hook opencode post-compact` in `plugins/brot/opencode/brot.js`.
+- **Configurable stored cleanup policy (`SK-17`/`SK-18`, P22):** updated `SKILL.md`, `references/cleanup.md`, `references/registration.md`, `docs/skills/brot.md`, `docs/design.md`, and `docs/requirements.md` for layered `[clean] policy` (`confirm-each` < `confirm-batch` < `auto-low-risk` < `auto` < `direct`), `brot config view --show-origin -o json`, `brot config validate -o json`, and `--dry-run -o json` `effective_policy` / `risk_class` (`low`, `soft-risk`, `hard-stop`), including explicit `--on-behalf-of user --yes` confirmation rules and non-bypassable `hard-stop` enforcement.
+- **Selectable soft-delete modes & restore (`SK-21`/`SK-22`, P23):** documented `[delete.mode-by-type]` and `--mode` across `file`/`directory` (`quarantine`/`trash`/`hard`), `worktree` (`archive`/`hard`), local `branch` (`backup-ref`/`hard`), remote `branch` (print-only leased push), and `pr` (`close` preserving remote head branch as `preserved_branch`), plus `brot object restore <id>` for archived worktrees and backed-up local branches (`BROT507`/`BROT509`).
+- **Pre-tool raw-delete guard (`FR-HOOK-16`, P24):** documented layered `[guard] mode = "off" | "warn" | "block"` (default `"off"`), updated `plugins/brot/opencode/brot.js` (plus unit tests in `tests/opencode.test.mjs`) to pass `directory` and handle `warn`/`deny`/fail-open JSON from `brot hook opencode pre-tool`, and wired `PreToolUse` (`run_command`) into Antigravity's `hooks/antigravity-hooks.json` / `hooks.json` (plus `tests/hooks.py` structure and fixture replay checks).
+
 ## v0.1.2 (2026-12-04)
 
 **Hooks: unchanged.** No hook definition changed, so no new trust or approval is needed.

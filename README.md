@@ -8,10 +8,14 @@ branches, pull requests, files, and cloud resources. Its cleanup command checks
 before it deletes. This plugin connects `brot` to five coding agents:
 
 - **Hooks** call `brot hook <harness> <event>` on session start and end (or turn
-  stop on Antigravity), after shell commands and file writes, and on subagent
-  and compaction events. `brot` registers what it recognises.
+  stop on Antigravity), before shell commands (optional `[guard]` raw-delete
+  guard), after shell commands and file writes, and on subagent and compaction
+  events (`post-compact` re-injects tracked objects and blockers). `brot`
+  registers what it recognises.
 - **The `brot` skill** teaches the agent to register what the hooks miss, record
-  blockers, clean up only through `brot`, and write an end-of-session report.
+  blockers, inspect and follow `[clean] policy` and `[delete.mode-by-type]`,
+  clean up and restore soft-deleted objects only through `brot`, and write an
+  end-of-session report.
 
 | Harness | What ships | Consent step |
 |---|---|---|
@@ -29,8 +33,11 @@ The hooks contain no logic. When `brot` is not installed they do nothing
 Installing this plugin does not install `brot`. Install it first, then check:
 
 ```sh
-brot --version     # the plugin supports the range in plugins/brot/compat.toml
+brot --version -o json     # version, schema_version, and capabilities; range in plugins/brot/compat.toml
 ```
+
+After upgrading `brot` from `0.8.x` to `0.9.0`, run `brot doctor --fix` once to
+migrate the local database schema (`v6 → v7`).
 
 ## Claude Code
 
@@ -127,6 +134,7 @@ agy plugin install ./bitrot-sanitation-skill/plugins/brot
 
 ```sh
 just gen        # regenerate the Claude Code, Codex, and Antigravity manifests (harness-kit)
+just gen-check  # fail if any generated manifest is stale
 just test       # hook text, Antigravity structure, missing-brot guard, versions, OpenCode module
 BROT_FIXTURES=<brot-checkout>/tests/fixtures/hooks just test   # also replay captured payloads
 agy plugin validate ./plugins/brot   # 0 errors (warns only on Claude's hooks/hooks.json)
