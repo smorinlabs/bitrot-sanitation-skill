@@ -1,7 +1,7 @@
 # T4 — `bitrot-sanitation-skill`: design
 
-**Status:** design phase, draft 1, written 2026-11-22 against `brot` v0.8.2; updated for Antigravity support (v0.8.4+), v0.1.2 docs/compat closeout against `brot` v0.8.5+ (verified on v0.8.6), and live 5-harness deployment / approval-persistence verification (2026-12-04 to 2026-12-16). It implements `docs/requirements.md` (draft 3). The three decisions in §9 were settled on 2026-11-22; D-4 settled Antigravity manifest and hook generation.
-**Harness versions checked:** Claude Code 2.1.330, Codex `codex-cli 0.171.0` / `0.172.0`, Muse Code 1.4.25, OpenCode v2.3.0, Antigravity `1.5.16`, harness-kit `0.6.0` (with Antigravity support).
+**Status:** design phase, draft 1, written 2026-11-22 against `brot` v0.8.2; updated for Antigravity support (v0.8.4+), v0.1.2 docs/compat closeout against `brot` v0.8.5+ (verified on v0.8.6), live 5-harness deployment / approval-persistence verification (2026-12-04 to 2026-12-16), and `v0.2.0` Phase 2 sync against `brot` v0.9.0 (2026-12-16). It implements `docs/requirements.md` (draft 3) including all Phase 2 requirements (`SL-04`, `DS-03`/`DEP-08`, `SK-17`/`SK-18`, `SK-21`/`SK-22`, and `FR-HOOK-16` guard). The three decisions in §9 were settled on 2026-11-22; D-4 settled Antigravity manifest and hook generation.
+**Harness versions checked:** Claude Code 2.1.330, Codex `codex-cli 0.171.0` / `0.172.0`, Muse Code 1.4.25, OpenCode v2.3.0 / v2.5.1, Antigravity `1.5.16` / `1.5.32`, harness-kit `0.6.0` (with Antigravity support).
 **Evidence labels** are as in requirements §0.4: **[O]** observed, **[D]** from the harness's official documentation, **[U]** unverified.
 
 ## 1. What v1 ships
@@ -14,17 +14,18 @@ One plugin named `brot`. It contains:
 
 Every hook calls `brot hook <harness> <event>` with the payload on stdin (HC-06). The hooks contain no logic beyond the missing-binary guard (DG-01).
 
-### 1.1 Deferred from v1
+### 1.1 Phase 2 sync (`v0.2.0` / `brot 0.9.0`) and remaining gaps
 
-These requirements depend on `brot` features that `0.8.x` does not have. v1 states each gap in the skill text. None is stubbed.
+Most items deferred from v1 landed in `brot 0.9.0` (P21–P24) and plugin `v0.2.0`:
 
-| Requirement | Needs from `brot` | v1 behaviour |
+| Requirement | Status in `v0.2.0` / `brot 0.9.0` | Behaviour |
 |---|---|---|
-| SK-17, SK-18, DEP-14 (stored cleanup policy) | T3 reopens D-3 (conflict C-2) | The skill follows SK-10 and SK-11 and asks before every destructive step. The skill tells the user that policies are not yet stored |
-| SK-21 selectable soft modes for worktrees, branches and PRs | T3 reopens D-4 (conflict C-4) | The skill reports the backup ref `brot` keeps for each removed branch and worktree HEAD |
-| DS-03 runtime range check inside hooks, DG-02 hook no-op | DEP-08: `brot` would have to know the plugin's range | Only the skill checks the range (§6). Hooks always call `brot` |
-| SL-04 re-inject after compaction | `brot` prints context only on `session-start` | The `post-compact` hook is declared, and `brot` records it. If `brot` later prints context on it, the hook text stays the same (HC-06a) |
-| SL-02 fork links for Claude Code and Codex | No harness sends a fork parent in hook payloads ([D] both harnesses' hook docs) | The skill links sessions manually (SL-03) |
+| `SK-17`, `SK-18`, `DEP-14`, `DEP-15` (stored cleanup policy & risk classes) | **Landed (P22)** | `brot` stores layered `[clean] policy` (`confirm-each` < `confirm-batch` < `auto-low-risk` < `auto` < `direct`; project config may tighten, never loosen, `BROT203`). The skill reads `brot config view --show-origin -o json` and `--dry-run -o json` (`effective_policy`, `risk_class`) and passes `--on-behalf-of user --yes` only after explicit user confirmation |
+| `SK-21`, `SK-22`, `DEP-16` (selectable soft-delete modes & restore) | **Landed (P23)** | `brot` supports `[delete.mode-by-type]` and `--mode` for files/dirs (`quarantine`/`trash`/`hard`), worktrees (`archive`/`hard`), local branches (`backup-ref`/`hard`), and PRs (`close` preserving remote head branch as `preserved_branch`), plus `brot object restore <id>` for quarantined files, archived worktrees, and backed-up local branches (`BROT507`/`BROT509`) |
+| `SL-04` (re-inject after compaction) | **Landed (P21)** | `brot hook <harness> post-compact` emits bounded tracked objects, newly cleared blockers, and open blockers (4,096 B / 25 lines, no background refresh) inside the already-declared Claude Code, Codex, and Muse `post-compact` hooks (`HC-06a` unchanged). OpenCode forwards `session.compaction.ended` (`post-compact`) in `opencode/brot.js` |
+| `DEP-08`, `DS-03` (capabilities discovery) | **Landed in skill (P21–P24); hook-level range check deferred** | `brot --version -o json` reports `version`, `schema_version`, and `capabilities` (`post-compact-context`, `cleanup-policy`, `soft-delete-modes`, `pre-tool-guard`). The skill checks version and capabilities (§6); hooks still call `brot` directly without a range check (`DG-02` hook no-op remains deferred) |
+| `FR-HOOK-16`, `DEP-10` (pre-tool raw-delete guard) | **Landed (P24)** | Layered `[guard] mode = "off" \| "warn" \| "block"` (default `"off"`). Runs inside already-declared Claude Code, Codex, and Muse `pre-tool` hooks unchanged (`HC-06a`); wired in OpenCode `opencode/brot.js` (`warn`/`deny` JSON handling) and Antigravity `hooks/antigravity-hooks.json` (`PreToolUse`, matcher `run_command`) |
+| `SL-02` fork links for Claude Code and Codex | **Harness-limited (deferred)** | No harness sends a fork parent in hook payloads ([D] both harnesses' hook docs). The skill links sessions manually (`SL-03`) |
 
 ## 2. Repo layout (home 5, CV-06)
 
@@ -55,7 +56,7 @@ tests/                              see §7
 - Claude Code and Codex both load `hooks/hooks.json` by default ([D]). Each command names its harness, so the two harnesses cannot share that file. The Codex manifest therefore points at `hooks/codex-hooks.json` through its `hooks` key.
 - When `.muse-plugin/` is missing, Muse falls back to the Claude manifest and imports `hooks/hooks.json`. It would then run `brot hook claude-code …` ([O] `muse plugins validate`). The native Muse manifest is therefore required.
 - With `.muse-plugin/` present, Muse ignores `hooks/hooks.json` and the other manifests. It warns only `multiple-manifests` ([O]).
-- Antigravity loads hooks strictly from `<plugin-root>/hooks.json` (never `hooks/hooks.json`) and uses a different schema: top-level named hook groups (`{"brot": …}`), flat handler arrays for `SessionStart`/`Stop`, and grouped matcher objects for `PostToolUse` ([D], [O] `agy plugin validate`). Keeping the source at `hooks/antigravity-hooks.json` and declaring `antigravity_hooks = "./hooks/antigravity-hooks.json"` in `plugin.meta.toml` lets `harness-kit gen` render byte-stable `plugins/brot/hooks.json`, `plugins/brot/.antigravity-plugin/plugin.json`, and `.agents/plugins.json`. `agy plugin validate` reports 0 errors and only the expected multi-tool warning on Claude's `hooks/hooks.json` ([O]).
+- Antigravity loads hooks strictly from `<plugin-root>/hooks.json` (never `hooks/hooks.json`) and uses a different schema: top-level named hook groups (`{"brot": …}`), flat handler arrays for `SessionStart`/`Stop`, and grouped matcher objects for `PreToolUse` and `PostToolUse` ([D], [O] `agy plugin validate`). Keeping the source at `hooks/antigravity-hooks.json` and declaring `antigravity_hooks = "./hooks/antigravity-hooks.json"` in `plugin.meta.toml` lets `harness-kit gen` render byte-stable `plugins/brot/hooks.json`, `plugins/brot/.antigravity-plugin/plugin.json`, and `.agents/plugins.json`. `agy plugin validate` reports 0 errors and only the expected multi-tool warning on Claude's `hooks/hooks.json` ([O]).
 
 ## 3. Hook declarations
 
@@ -69,17 +70,17 @@ tests/                              see §7
 | `post-tool-use-failure` | `PostToolUseFailure`, matcher `Bash\|Write` | **not declared**: Codex 0.171.0 has no such event ([O] binary, [D] event list) | `PostToolUseFailure` | — (part of `tool-after`) | — (reported via non-empty `error` in `PostToolUse`) |
 | `subagent-start` | `SubagentStart` | `SubagentStart` | `SubagentStart` | `session.created` carrying `parentID` | — (not exposed by Antigravity 1.5.16) |
 | `subagent-stop` | `SubagentStop` | `SubagentStop` | `SubagentStop` | — | — |
-| `post-compact` | `PostCompact` | `PostCompact` | `PostCompact` | — | — |
-| `pre-tool` (HC-07a) | `PreToolUse`, matcher `Bash` | `PreToolUse`, matcher `Bash` | see §9 D-2 | `tool.execute.before`, filtered in code to the shell tool | **not declared**: Antigravity `PreToolUse` requires a `decision` JSON response while `brot` prints nothing on unhandled events; Antigravity has no hash-pinned hook approval, so adding it later costs no re-approval |
+| `post-compact` | `PostCompact` | `PostCompact` | `PostCompact` | `session.compaction.ended` (`post-compact`, [D]/[U]) | — |
+| `pre-tool` (HC-07a, P24) | `PreToolUse`, matcher `Bash` | `PreToolUse`, matcher `Bash` | see §9 D-2 | `tool.execute.before`, filtered in code to the shell tool (handles `warn`/`deny` JSON) | `PreToolUse`, matcher `run_command` (added in `v0.2.0`; returns `{}` / `allow` / `deny` protojson) |
 | (OpenCode) `session-forked` | — | — | — | `ctx.session.hook("fork")` | — |
 | (Antigravity) `stop` | — | — | — | — | `Stop` (flat handler array; maps to `ExecutionEnded`, stamping `last_event_at` without closing the session) |
 
-No `UserPromptSubmit` hook on any harness, and no `Stop` hook on Claude Code, Codex, Muse, or OpenCode (T3 `FR-HOOK-19`). On Antigravity, `Stop` is declared because Antigravity has no `SessionEnd` event; `brot` maps it to `ExecutionEnded` and returns `{}` so the turn finishes normally while keeping the session `active`. `brot` records every event name it does not handle as `ignored`. That includes `pre-tool` today, so declaring it on Claude Code, Codex, Muse, and OpenCode is safe (C-1).
+No `UserPromptSubmit` hook on any harness, and no `Stop` hook on Claude Code, Codex, Muse, or OpenCode (T3 `FR-HOOK-19`). On Antigravity, `Stop` is declared because Antigravity has no `SessionEnd` event; `brot` maps it to `ExecutionEnded` and returns `{}` so the turn finishes normally while keeping the session `active`. As of `brot 0.9.0` (P24), `pre-tool` is handled across all five harnesses and defaults to pass-through (`[guard] mode = "off"`), warning or blocking raw deletes only when `[guard] mode` is configured to `"warn"` or `"block"`.
 
 ### 3.2 Command text
 
 - **Claude Code and Codex:** `if command -v brot >/dev/null 2>&1; then brot hook <harness> <event>; fi`. When `brot` is missing, the hook exits 0 and prints nothing (DG-01). `brot doctor` recognises this form; a form such as `sh -c '…'` would show as `unknown` (T3 `FR-HOOK-9`).
-- **Antigravity:** `if command -v brot >/dev/null 2>&1; then brot hook antigravity <event>; else printf '{}\n'; fi`. Antigravity expects every command hook to emit a JSON object on stdout even when `brot` is not installed (`{}` is a no-op / allow response on `SessionStart`, `PostToolUse`, and `Stop`, DG-01). `brot doctor` parses `if …; then brot hook antigravity <event>; else …; fi` and recognises it as declared (`docs/hook-contract.md` §8, [O]).
+- **Antigravity:** `if command -v brot >/dev/null 2>&1; then brot hook antigravity <event>; else printf '{}\n'; fi`. Antigravity expects every command hook to emit a JSON object on stdout even when `brot` is not installed (`{}` is a no-op / allow response on `SessionStart`, `PreToolUse`, `PostToolUse`, and `Stop`, DG-01). `brot doctor` parses `if …; then brot hook antigravity <event>; else …; fi` and recognises it as declared (`docs/hook-contract.md` §8, [O]).
 - **Muse:** the argument vector `["brot", "hook", "muse", "<event>"]`, with `timeoutMs` set. Observed on Muse 1.4.25 with `muse plugins hook test` in a throwaway Muse home ([O]):
   - Muse finds `brot` on `PATH`, and the hook completes with exit 0.
   - With `brot` missing, the hook ends `failed` with "No such file or directory", and Muse does not block the tool call (`should_block: false`). Muse has no shell guard, so this is the v1 behaviour for DG-01. Whether Muse shows the failure to the user in a live session is [U].
@@ -111,15 +112,19 @@ Rules that keep approvals valid across releases:
 
 - **API:** targets the V2 API only: `export default Plugin.define({ id: "brot", setup(ctx) { … } })` ([D]).
 - **Session ID in shells (`FR-HOOK-4`):** the module injects nothing. OpenCode 2.3.0 sets `OPENCODE_SESSION_ID` in the agent shell, and `brot` resolves it (T3 contract). v1 therefore requires OpenCode 2.3.0 or later. This departs from HC-12, which asks for the `BROT_SESSION=opencode:<id> ` prefix; see §9 D-3.
-- **Mappings (HC-12):**
+- **Mappings (HC-12, P21, P24):**
   - a root session's first event becomes `session-created`;
   - `session.deleted` and an interrupted execution become a session end;
   - `session.idle` is not an end;
-  - child sessions start through `session.created` carrying `parentID`.
-- **Calls:** `Bun.spawn(["brot", "hook", "opencode", event])`, written as that literal array because `brot doctor` recognises only literal forms. Without Bun it uses `node:child_process`. The JSON payload goes on stdin. The module awaits the call only for a root `session-created` and for `session-forked`, the two events where `brot` prints context. Every other call runs without waiting, so the agent is never blocked.
-- **Context:** the printed `{"context": …}` text is added once, to that session's next model request, through `ctx.session.hook("context")`. The module reads the session from the hook's `sessionID` field. The docs do not list that field, so context injection is [U] until a live run (§8).
-- **`/clear` (P18):** a delivered root `session.created` names the session it replaced as `clearedFrom`, only when exactly one other root is live in this server (several windows sharing a server send nothing). A root first seen through its tool events is counted as live, never linked. brot 0.8.5 records `continues` from it.
-- **Guard (DG-01):** a failed spawn is caught and dropped. It is never thrown into OpenCode.
+  - child sessions start through `session.created` carrying `parentID`;
+  - `session.compaction.ended` forwards to `post-compact` ([D]/[U], P21);
+  - `tool.execute.before` on `shell` forwards to `pre-tool` with optional `directory: ctx.location.directory` (P24).
+- **Calls:** `Bun.spawn(["brot", "hook", "opencode", event])`, written as that literal array because `brot doctor` recognises only literal forms. Without Bun it uses `node:child_process`. The JSON payload goes on stdin. The module awaits stdout for root `session-created`, `session-forked`, `post-compact`, and `pre-tool` (the events where `brot` prints context or a guard decision). Every other call runs without waiting, so the agent is never blocked.
+- **Context and guard decisions:**
+  - `{"context": …}` text from `session-created`, `session-forked`, `post-compact`, or `pre-tool` `warn` is queued per session (appending rather than overwriting if multiple arrive before the next request) and injected once through `ctx.session.hook("context")`. The module reads the session from the hook's `sessionID` field (`session.hook("context")` live injection remains [U] until a live session exercises it).
+  - On `pre-tool` (`tool.execute.before`), `{"decision":"deny","reason":…}` throws `new Error(reason)` into OpenCode to block the raw delete; `{"decision":"warn","context":…,"reason":…}` queues the warning into `pendingContext` without blocking; empty stdout, non-JSON output, unknown decisions, and spawn errors fail open without throwing.
+- **`/clear` (P18):** a delivered root `session.created` names the session it replaced as `clearedFrom`, only when exactly one other root is live in this server (several windows sharing a server send nothing). A root first seen through its tool events is counted as live, never linked. brot 0.8.5+ records `continues` from it.
+- **Guard (DG-01):** a missing `brot`, failed spawn, or malformed stdout is caught and fails open. Only an explicit `pre-tool` `"deny"` decision from a configured `[guard] mode = "block"` throws into OpenCode.
 - **Install:** copy or symlink the module into `~/.config/opencode/plugins/` (OQ-06). The skill is found through `~/.claude/skills` or `~/.agents/skills` ([D]). Whether OpenCode 2.3.0 honours `.agents/skills` is [U].
 
 ## 5. Skill
@@ -137,7 +142,7 @@ References (CV-02):
 |---|---|
 | `registration.md` | What hooks register automatically, and the manual commands |
 | `blockers.md` | How to add, evaluate and resolve blockers |
-| `cleanup.md` | Plan, soft risks, hard stops, force rules (SK-11), and how to report a delete |
+| `cleanup.md` | Cleanup policy (`SK-17`), pre-tool guard, plan, modes by type (`SK-21`), restore (`SK-22`), soft risks, hard stops, force rules (`SK-11`), and how to report a delete |
 | `degraded-modes.md` | `brot` missing, version out of range, the DG-06 checks and their fix commands |
 | `harness-claude-code.md`, `harness-codex.md`, `harness-muse.md`, `harness-opencode.md`, `harness-antigravity.md` (currently in `README.md`) | Install, trust/enablement step, verification command (HC-02, HC-10) |
 
@@ -145,7 +150,7 @@ The skill never uses `--force-agent` unless the user asks for it, and then passe
 
 ## 6. Version compatibility (DS-03)
 
-`plugins/brot/compat.toml` holds `brot = ">=0.8.5, <0.9.0"` (covering Antigravity hooks and OpenCode `/clear` `clearedFrom` continuation links; verified against `brot` 0.8.6). It is the only place the supported range is written down. The skill reads it, runs `brot --version`, and reports any mismatch with the install command (DG-02). Hooks do not check the range (§1.1).
+`plugins/brot/compat.toml` holds `brot = ">=0.9.0, <0.10.0"` (covering Phase 2: post-compact context, stored cleanup policy, selectable soft-delete modes & restore, and the pre-tool raw-delete guard; verified against `brot` 0.9.0). It is the only place the supported range is written down. The skill reads it, runs `brot --version -o json` (checking `version` and `capabilities`), and reports any mismatch with the install command (DG-02). Hooks do not check the range (§1.1).
 
 ## 7. Tests
 
@@ -172,6 +177,7 @@ Each check runs in a throwaway harness home (`CODEX_HOME`, the Muse `XDG_*` vari
    - **Codex (`0.172.0`, live):** `codex plugin marketplace upgrade bitrot-sanitation-skill && codex plugin add brot@bitrot-sanitation-skill` (`0.1.1 -> 0.1.2`) left the prior `0.1.1` `[hooks.state]` entries in `~/.codex/config.toml` unchanged, so Codex's newly computed `0.1.2` bundle fingerprint no longer matched the stored `trusted_content_hash` values; `codex exec` skipped all `brot` hooks and interactive `codex` displayed `Hooks need review 7 hooks are new or changed.` After re-trusting in `/hooks`, Codex fired `plugin 0.1.2` (`brot doctor`: `declared, trust unknown`, 1,181 events in 24h; 1 `BROT201` from a > 1 MiB tool payload hitting `brot`'s stdin size guard).
    - **Muse (`1.4.25`, throwaway XDG homes & live):** In-place `muse plugins update brot` preserved 8/8 `trusted_enabled` approvals **only** when edits stayed strictly inside `.muse-plugin/plugin.json` (`version`/`description`). Upgrading exact tags `v0.1.0 -> v0.1.1` and `v0.1.1 -> v0.1.2` (or editing `compat.toml`, `skills/brot/SKILL.md`, `opencode/brot.js`, or `hooks/antigravity-hooks.json`) changed every hook's `definition_hash` and marked all 8/8 hooks `modified`. On Git marketplaces, `muse plugins marketplace update` creates `generations/<timestamp>/source`, requiring `muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot` (`remove` clears `runtime_capabilities`). After running that upgrade sequence live on `0.1.2`, Muse fired `plugin 0.1.2` cleanly (`brot doctor`: `declared, trusted`, `approval recorded for 8 of 8 brot hooks`, 6 events, 0 errors).
    - **5/5 live verification (`brot 0.8.6`, plugin `0.1.2`, 2026-12-16):** `brot doctor` confirmed all five harnesses (`claude-code`, `codex`, `muse`, `opencode`, `antigravity`) declared and firing on `0.1.2`. See §3.3 for the updated HC-06a boundary (CLI-only `brot` upgrades still require zero re-approval; plugin bundle releases require Codex `/hooks` re-trust and Muse re-approval).
+   - **Phase 2 sync verification (`brot 0.9.0`, plugin `0.2.0`, 2026-12-16):** verified `just gen-check`, fixture replay across all 75 declared payloads (including Antigravity `PreToolUse.run-command.json`), OpenCode module unit tests (including `pre-tool` `warn`/`deny`/fail-open and `session.compaction.ended` `post-compact`), `agy plugin validate`, `muse plugins validate --json`, and `claude plugin validate`, with Claude Code, Codex, and Muse hook definitions kept byte-identical to `v0.1.2`.
 3. ~~Run Muse with `brot` missing~~ Done: the hook fails and does not block (§3.2).
 4. ~~Measure Muse `pre-tool` latency~~ Done 2026-11-22: 8.9 ms p95 (D-2).
 

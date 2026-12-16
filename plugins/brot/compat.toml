@@ -1,4 +1,5 @@
 # Supported brot versions (DS-03). The only place this range is written.
-# The skill reads it and compares it with `brot --version`.
-# Floor 0.8.5 covers Antigravity hooks and OpenCode /clear clearedFrom links.
-brot = ">=0.8.5, <0.9.0"
+# The skill reads it and compares it with `brot --version -o json`.
+# Floor 0.9.0 covers Phase 2: post-compact context, stored cleanup policy,
+# selectable soft-delete modes & restore, and the pre-tool raw-delete guard.
+brot = ">=0.9.0, <0.10.0"

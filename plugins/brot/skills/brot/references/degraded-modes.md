@@ -14,9 +14,12 @@ cargo install --path <brot-checkout> --locked
 
 ## `brot` is outside the supported range
 
-Read the range from `../../../compat.toml` and the installed version from
-`brot --version`. Report both and continue. The commands this skill uses may
-behave differently outside the range.
+Read the range from `../../../compat.toml` and check `brot --version -o json`,
+which reports `version`, `schema_version`, and `capabilities`
+(`post-compact-context`, `cleanup-policy`, `soft-delete-modes`,
+`pre-tool-guard`). Report the installed version, reported capabilities, and
+required range, then continue. Commands or flags this skill uses may behave
+differently outside the range.
 
 ## Are hooks running?
 
@@ -33,12 +36,17 @@ command the hooks should have registered.
 2. **Tool check.** After `git worktree add <path>`, `brot object list --json`
    should list `<path>` registered by a hook. Missing means the tool hook is
    not running.
-3. **Diagnose.** `brot doctor`. Its `hooks` section shows, per harness
+3. **Diagnose.** Run `brot doctor`. Its `hooks` section shows, per harness
    (`claude-code`, `codex`, `muse`, `opencode`, `antigravity`), whether a brot
    hook is declared, its consent or enablement state, the last event seen, and
    errors in the last 24 hours. Its `attribution` section shows whether this
    agent's own `brot` commands resolve to a session (for example via
-   `ANTIGRAVITY_CONVERSATION_ID` on Antigravity).
+   `ANTIGRAVITY_CONVERSATION_ID` on Antigravity). If `brot doctor` reports the
+   database schema is behind (for example after upgrading `brot`), tell the
+   user to run `brot doctor --fix` to migrate it (hooks never migrate the
+   database). If configuration errors (`BROT203`) appear, run
+   `brot config validate -o json` to check for an invalid project config trying
+   to loosen `clean.policy`, weaken `guard.mode`, or set a `hard` delete mode.
 4. **Report the cause** once per session, in this order: `brot` missing,
    version out of range, plugin not installed or disabled (for Antigravity,
    `agy plugin enable brot` or `"enabled": true` in `hooks.json`), Codex hook

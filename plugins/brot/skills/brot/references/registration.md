@@ -40,8 +40,10 @@ brot object register --type cloud --provider gcp --account <project> \
 ```
 
 Registration is idempotent: registering an object twice adds a second
-registration to the same record. A cloud delete command is stored and shown in
-full, so it must not contain a credential. `brot` prints it and never runs it.
+registration to the same record. Pass `--on-behalf-of user` only when the user
+explicitly asked for that action in this session. A cloud delete command is
+stored and shown in full, so it must not contain a credential. `brot` prints it
+and never runs it.
 
 Blockers can be set at registration time:
 `--blocked-by-pr <url>`, `--blocked-by-path <path>`, `--blocked-by-object <obj>`.
@@ -52,8 +54,14 @@ Blockers can be set at registration time:
   whole machine. `--status` and `--type` filter.
 - `brot object view <obj>` — registrations, blockers, links, notes, history.
 - `brot session list`, `brot session view <ses>` — sessions and their state.
+- `brot config view --show-origin -o json`, `brot config validate -o json` —
+  effective `[clean] policy`, `[delete.mode-by-type]`, `[guard] mode`, and
+  layer validation.
 
-Add `--json` when you need to read fields programmatically.
+Add `--json` (or `-o json`) when you need to read fields programmatically.
+After context compaction (`post-compact`), hooks on Claude Code, Codex, Muse,
+and OpenCode automatically re-inject a bounded summary of tracked objects and
+blockers from stored rows.
 
 ## Linking sessions
 

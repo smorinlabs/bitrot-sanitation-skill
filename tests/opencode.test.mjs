@@ -4,13 +4,23 @@ import assert from "node:assert/strict";
 
 const calls = [];
 let failSpawn = false;
+let preToolStdout = "";
+let postCompactStdout = '{"context":"1 tracked object after compaction"}\n';
 globalThis.Bun = {
   spawn(argv) {
     if (failSpawn) throw new Error("ENOENT");
     let input = "";
     const rec = { argv, get payload() { return JSON.parse(input); } };
     calls.push(rec);
-    const out = argv[3] === "session-created" || argv[3] === "session-forked" ? '{"context":"2 blockers cleared"}\n' : "";
+    const ev = argv[3];
+    const out =
+      ev === "session-created" || ev === "session-forked"
+        ? '{"context":"2 blockers cleared"}\n'
+        : ev === "post-compact"
+          ? postCompactStdout
+          : ev === "pre-tool"
+            ? preToolStdout
+            : "";
     return {
       stdin: { write: (s) => (input += s), end() {} },
       stdout: new Blob([out]).stream(),
@@ -81,6 +91,7 @@ test("pre-tool only for the shell tool; fork forwards the new session ID", async
   await ctx.hooks["session.fork"]({ sessionID: "f1" });
   await tick();
   assert.deepEqual(names(), ["brot hook opencode pre-tool", "brot hook opencode session-forked"]);
+  assert.equal(calls[0].payload.directory, "/w");
   assert.deepEqual(calls[1].payload, { sessionID: "f1" });
   const e = { sessionID: "f1", system: [] };
   ctx.hooks["session.context"](e);
@@ -151,4 +162,81 @@ test("a deleted root is not taken as the one /clear replaced", async () => {
   await tick();
   const b = calls.filter((c) => c.argv[3] === "session-created").map((c) => c.payload).at(-1);
   assert.equal(b.clearedFrom, undefined);
+});
+
+test("pre-tool guard deny throws Error with reason", async () => {
+  const p = await freshPlugin("pre-tool-deny");
+  calls.length = 0;
+  preToolStdout = '{"decision":"deny","reason":"tracked object obj_1; run brot object clean obj_1"}\n';
+  try {
+    const ctx = fakeCtx([]);
+    await p.setup(ctx);
+    await assert.rejects(
+      () => ctx.hooks["tool.execute.before"]({ sessionID: "r1", tool: "shell", input: { command: "rm -rf /w/scratch" } }),
+      (err) => err instanceof Error && err.message === "tracked object obj_1; run brot object clean obj_1",
+    );
+    assert.deepEqual(names(), ["brot hook opencode pre-tool"]);
+    assert.equal(calls[0].payload.directory, "/w");
+  } finally {
+    preToolStdout = "";
+  }
+});
+
+test("pre-tool guard warn queues context without throwing or clobbering prior context", async () => {
+  const p = await freshPlugin("pre-tool-warn");
+  calls.length = 0;
+  preToolStdout = '{"decision":"warn","reason":"guard reason","context":"warn: tracked object obj_2"}\n';
+  try {
+    const ctx = fakeCtx([{ type: "session.created", data: { sessionID: "w1" } }]);
+    await p.setup(ctx);
+    await tick();
+    await ctx.hooks["tool.execute.before"]({ sessionID: "w1", tool: "shell", input: { command: "rm /w/a" } });
+    const e = { sessionID: "w1", system: [] };
+    ctx.hooks["session.context"](e);
+    assert.deepEqual(e.system, [{ type: "text", text: "2 blockers cleared\nwarn: tracked object obj_2" }]);
+
+    // Fallback to reason when context is omitted.
+    preToolStdout = '{"decision":"warn","reason":"only reason present"}\n';
+    await ctx.hooks["tool.execute.before"]({ sessionID: "w1", tool: "shell", input: { command: "rm /w/b" } });
+    const e2 = { sessionID: "w1", system: [] };
+    ctx.hooks["session.context"](e2);
+    assert.deepEqual(e2.system, [{ type: "text", text: "only reason present" }]);
+  } finally {
+    preToolStdout = "";
+  }
+});
+
+test("pre-tool guard fails open on empty, malformed, unknown, or spawn-error output", async () => {
+  const p = await freshPlugin("pre-tool-fail-open");
+  const ctx = fakeCtx([]);
+  await p.setup(ctx);
+  for (const out of ["", "not json\n", "[]\n", '{"decision":"allow"}\n']) {
+    preToolStdout = out;
+    await ctx.hooks["tool.execute.before"]({ sessionID: "fo1", tool: "shell", input: { command: "rm /w/x" } });
+  }
+  preToolStdout = "";
+  failSpawn = true;
+  try {
+    await ctx.hooks["tool.execute.before"]({ sessionID: "fo1", tool: "shell", input: { command: "rm /w/x" } });
+  } finally {
+    failSpawn = false;
+  }
+  const e = { sessionID: "fo1", system: [] };
+  ctx.hooks["session.context"](e);
+  assert.deepEqual(e.system, []);
+});
+
+test("session.compaction.ended forwards post-compact and injects context", async () => {
+  const p = await freshPlugin("post-compact");
+  calls.length = 0;
+  const ctx = fakeCtx([
+    { type: "session.compaction.ended", data: { sessionID: "c1" } },
+  ]);
+  await p.setup(ctx);
+  await tick();
+  assert.deepEqual(names(), ["brot hook opencode post-compact"]);
+  assert.deepEqual(calls[0].payload, { type: "session.compaction.ended", data: { sessionID: "c1" } });
+  const e = { sessionID: "c1", system: [] };
+  ctx.hooks["session.context"](e);
+  assert.deepEqual(e.system, [{ type: "text", text: "1 tracked object after compaction" }]);
 });

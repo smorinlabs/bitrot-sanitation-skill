@@ -1,44 +1,109 @@
 # Cleanup
 
+## Cleanup policy and guard configuration
+
+Inspect the effective layered configuration before assuming a cleanup policy,
+delete mode, or pre-tool guard setting:
+
+```sh
+brot config view --show-origin -o json
+brot config validate -o json
+```
+
+`config view -o json` returns `config.clean.policy`, `config.delete.mode`,
+`config.delete.mode_by_type`, `config.guard.mode`, and
+`config.origins["<key>"].{layer,path}`.
+
+### Stored `[clean] policy`
+
+Policies are ordered from strictest to most autonomous:
+`confirm-each` < `confirm-batch` < `auto-low-risk` < `auto` (default) < `direct`.
+A project config (`.brot/brot_config.toml`) may tighten the policy but never
+loosen it past the effective user/system/default layer (`BROT203`).
+
+| Policy | When user confirmation is required | How to run after user approves |
+|---|---|---|
+| `confirm-each` | Every object individually | Show `--dry-run`, get approval per object, run one object per command with `--on-behalf-of user --yes` |
+| `confirm-batch` | Once for the whole run/batch | Show `--dry-run` for the batch, get one approval, run with `--on-behalf-of user --yes` |
+| `auto-low-risk` | Any `soft-risk` item (overridable refusal or `--mode hard`); `low` items proceed autonomously | For `soft-risk`: show `--dry-run`, get approval, run with `--on-behalf-of user --yes` |
+| `auto` (default) | Not required for non-TTY clean plans when checks pass (or overrides are approved) | Run normally; report every clean, mode, restore command, and accepted soft risk |
+| `direct` | Promptless even on a TTY when checks pass (or overrides are approved) | Run normally; hard stops still apply and are never bypassed |
+
+Never pass `--on-behalf-of user` unless the user explicitly approved that
+cleanup in this session.
+
+### Pre-tool raw-delete guard (`[guard] mode`)
+
+`[guard] mode` is `"off"` (default), `"warn"`, or `"block"`. A project config
+may tighten it (`off` → `warn` → `block`) but never weaken it (`BROT203`). When
+`warn` or `block` is active, `brot hook <harness> pre-tool` inspects raw shell
+deletes (`rm`, `rmdir`, `unlink`, `git worktree remove`, `git branch -d/-D`,
+`gh pr close`) targeting tracked objects or deny-listed paths and either warns
+or blocks the tool call, pointing to `brot object clean <ids>`.
+
 ## The sequence
 
-1. **Plan.** `brot object clean <obj> --dry-run`. It prints every step, the
-   files that would be deleted, the backup ref, an `undo:` command, and every
-   refusal with its key (for example `BROT504:dirty-tree`). It changes nothing.
-   A refusal line ends with a hint naming `--force-agent`: that hint is not
-   permission to use it.
-2. **Ask.** Show the user the plan and every risk. v1 stores no cleanup
-   policy, so every destructive step needs the user's yes.
-3. **Clean.** `brot object clean <obj>` with the mode the user chose, adding
-   `--yes` only after the user agreed.
-4. **Report.** Name each object cleaned, the mode, every soft risk accepted,
-   and the restore command for anything quarantined.
+1. **Plan.** Run `brot object clean <obj> --dry-run` (or `-o json`). It prints
+   `effective_policy`, `risk_class` (`low`, `soft-risk`, `hard-stop`), `mode`,
+   the paths/refs touched, `restore_command`, `preserved_branch` (for PRs), and
+   every refusal with its key and `risk_class` (for example
+   `BROT504:dirty-tree`). It changes nothing. A refusal line ends with a hint
+   naming `--force-agent`: that hint is not permission to use it.
+2. **Confirm when required.** If `effective_policy` is `confirm-each`,
+   `confirm-batch`, or `auto-low-risk` with `risk_class == "soft-risk"`, show
+   the user the `--dry-run` plan, risks, and available modes for each object,
+   and wait for explicit approval.
+3. **Clean.** Run `brot object clean <obj>` with the chosen `--mode` (if
+   overriding the effective default). Add `--on-behalf-of user --yes` only
+   after the user approved (and one object per command under `confirm-each`).
+4. **Report.** Name each object cleaned, its `mode`, `effective_policy`, every
+   soft risk accepted, `preserved_branch` (for PRs), and the exact restore
+   command (`brot object restore <obj>`) for anything soft-deleted.
 
-## Modes (file and directory objects)
+## Modes by object type (`[delete.mode-by-type]` and `--mode`)
 
-| Mode | Effect | Undo |
-|---|---|---|
-| `quarantine` (default) | Moved into brot's quarantine area | `brot object restore <obj>` |
-| `trash` | Moved to the macOS Trash | Restore from the Trash |
-| `hard` | Deleted outright, after a verified capture | None |
+| Type | Soft modes (`low` risk when checks pass) | Hard mode (`soft-risk`) | Undo / notes |
+|---|---|---|---|
+| `file`, `directory` | `quarantine` (default), `trash` (macOS Trash) | `hard` (deleted outright after verified capture) | `quarantine`: `brot object restore <obj>`; `trash`: restore from Trash; `hard`: none |
+| `worktree` | `archive` (HEAD backup ref + staged/unstaged binary patches + untracked files/symlinks in central quarantine, status `quarantined`) | `hard` (removes worktree with no backup ref or archive) | `archive`: `brot object restore <obj>` (live worktrees only; stale entries refuse `BROT503`). Without `--mode` or `[delete.mode-by-type].worktree`, default clean pins HEAD under `refs/brot/backup/` and prints a `git worktree add` undo line |
+| local `branch` | `backup-ref` (default; deletes `refs/heads/<name>` while retaining `refs/brot/backup/<id>/<n>`) | `hard` (deletes without backup ref) | `backup-ref`: `brot object restore <obj>`; `hard`: none |
+| remote `branch` | — (print-only leased push; `--mode` is rejected with `BROT201`) | — | User runs printed `git push --force-with-lease=…` then `brot object mark-cleaned <obj>`; no backup ref |
+| `pr` | `close` (sole valid mode; runs `gh pr close` without `--delete-branch`) | — | Preserves remote head branch and records `preserved_branch` in JSON and action log |
+| `cloud` | — (never deleted by `brot`; prints stored delete command) | — | Irreversible (never describe as reversible); user runs printed command then `brot object mark-cleaned <obj>` |
 
-A project config can change the default mode per object type, limited to
-`quarantine` or `trash`. Read the plan for the mode that will be used, rather
-than assuming one.
+A project config (`.brot/brot_config.toml`) may set soft modes in
+`[delete.mode-by-type]` (`quarantine`, `trash`, `archive`, `backup-ref`,
+`close`) and cannot set `hard` (`BROT203`). Always read `mode` from the
+`--dry-run` plan rather than assuming it.
 
-Worktrees and local branches have no selectable mode. Before removing one,
-`brot` pins its HEAD under a backup ref and reports it: tell the user the ref
-name. A cloud object is never deleted by `brot`: the plan prints its delete
-command, and the user runs it.
+## Restoring soft-deleted objects
+
+```sh
+brot object restore <obj>
+```
+
+`brot object restore <obj>` restores:
+
+- **quarantined files and directories** back to their original path;
+- **archived worktrees** (`--mode archive`): recreates the worktree via
+  `git worktree add`, restores private refs, reapplies staged and unstaged
+  patches, restores untracked files (preserving permissions) and symlinks, and
+  removes the archive directory;
+- **backed-up local branches** (`--mode backup-ref`): atomically recreates
+  `refs/heads/<name>` from its retained `refs/brot/backup/<id>/<n>` ref.
+
+Restore refuses with `BROT507` if the target path is already occupied / parent
+directory is missing or the local branch already exists, and `BROT509` if the
+backup ref or archive fails verification.
 
 ## Refusals
 
-| Kind | What it means | What you do |
+| Kind (`risk_class`) | What it means | What you do |
 |---|---|---|
-| Overridable refusal | A type check or sanity check failed: for example uncommitted files, unpushed commits, an unmerged branch, an escaping symlink, or a stale blocker answer | Show it to the user with the exact command that clears it: `brot object clean <obj> --force --override <key>` for the user to run at a terminal |
-| Hard stop | A locked worktree, hidden changes, an operation in progress, a checked-out branch, an unborn HEAD, a partial clone | Report the reason verbatim and the step that clears it (for example "finish or abort the rebase"). Stop |
-| Deny list (`BROT505`) | A protected path: a mount point, a brot-owned path, a worktree below the root | Final. Report it. Show no force command |
-| Not cleanable (`BROT503`) | Open blockers, needs validation, pinned `keep`, already cleaned | Resolve the cause first (validate, resolve the blocker, or ask the user) |
+| Overridable refusal (`soft-risk`) | A type check or sanity check failed: for example uncommitted files, unpushed commits, an unmerged branch, an escaping symlink, or a stale blocker answer | Show it to the user with the exact command that clears it: `brot object clean <obj> --force --override <key>` for the user to run at a terminal |
+| Hard stop (`hard-stop`) | A locked worktree, hidden changes, an operation in progress, a checked-out branch, an unborn HEAD, a partial clone | Never bypassed under any policy (even `direct`). Report the reason verbatim and the step that clears it (for example "finish or abort the rebase"). Stop |
+| Deny list (`BROT505`, `hard-stop`) | A protected path: a mount point, a brot-owned path, a worktree below the root | Final. Report it. Show no force command |
+| Not cleanable (`BROT503`) | Open blockers, needs validation, pinned `keep`, already cleaned, or stale worktree entry with `--mode archive` | Resolve the cause first (validate, resolve the blocker, switch mode, or ask the user) |
 
 **`--force-agent`** clears overridable refusals without a terminal. Use it only
 when the user explicitly asks you to, and pass their request as `--reason`:
@@ -66,6 +131,6 @@ gone and refuses when it still exists.
 
 ## Purging
 
-Quarantined items are kept until a human purges them. Never run
-`brot quarantine purge` unless the user asks. `brot quarantine list` shows what
-is held.
+Quarantined items and archived worktrees are kept until a human purges them.
+Never run `brot quarantine purge` unless the user asks. `brot quarantine list`
+shows what is held.

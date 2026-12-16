@@ -2,8 +2,9 @@
 
 1. Text: every command has the guarded form and names the right harness.
 2. Antigravity structure & sync: named hook group, flat SessionStart/Stop,
-   grouped PostToolUse matcher, byte-identical source and generated hooks.json,
-   and generated .antigravity-plugin/plugin.json + .agents/plugins.json.
+   grouped PreToolUse and PostToolUse matchers, byte-identical source and
+   generated hooks.json, and generated .antigravity-plugin/plugin.json +
+   .agents/plugins.json.
 3. Missing brot: every shell-guarded command exits 0 without brot on PATH
    (empty output on Claude Code/Codex; valid JSON `{}` on Antigravity).
 4. Stability (HC-06a): hook files equal the latest release tag's, unless
@@ -25,6 +26,7 @@ AGY_SRC = PLUGIN / "hooks" / "antigravity-hooks.json"
 AGY_GEN = PLUGIN / "hooks.json"
 AGY_MANIFEST = PLUGIN / ".antigravity-plugin" / "plugin.json"
 AGY_PLUGINS_CFG = ROOT / ".agents" / "plugins.json"
+AGY_PRE_TOOL_MATCHER = "run_command"
 AGY_POST_TOOL_MATCHER = "run_command|write_file|write_to_file"
 AGY_FLAT_EVENTS = ("SessionStart", "PreInvocation", "PostInvocation", "Stop")
 AGY_GROUPED_EVENTS = ("PreToolUse", "PostToolUse")
@@ -49,6 +51,7 @@ EXPECTED = {
              "SubagentStart": "subagent-start", "SubagentStop": "subagent-stop",
              "PostCompact": "post-compact"},
     "antigravity": {"SessionStart": "session-start",
+                    "PreToolUse": "pre-tool",
                     "PostToolUse": "post-tool-use",
                     "Stop": "stop"},
 }
@@ -141,18 +144,20 @@ def test_antigravity_structure():
                         fail(f"antigravity {event}: invalid flat handler {h!r}")
                     if "hooks" in h or "matcher" in h:
                         fail(f"antigravity {event}: flat event must not wrap in matcher/hooks: {h!r}")
-            post = group.get("PostToolUse")
-            if not isinstance(post, list) or len(post) != 1:
-                fail(f"antigravity PostToolUse: expected grouped list of 1 entry, got {post!r}")
-            else:
-                entry = post[0]
-                if not isinstance(entry, dict) or entry.get("matcher") != AGY_POST_TOOL_MATCHER:
-                    fail(f"antigravity PostToolUse: matcher {entry.get('matcher') if isinstance(entry, dict) else None!r}, want {AGY_POST_TOOL_MATCHER!r}")
-                handlers = entry.get("hooks") if isinstance(entry, dict) else None
-                if not isinstance(handlers, list) or len(handlers) != 1:
-                    fail(f"antigravity PostToolUse: expected 1 handler, got {handlers!r}")
-                elif handlers[0].get("type") != "command" or not isinstance(handlers[0].get("command"), str):
-                    fail(f"antigravity PostToolUse: invalid handler {handlers[0]!r}")
+            for event, want_matcher in (("PreToolUse", AGY_PRE_TOOL_MATCHER),
+                                        ("PostToolUse", AGY_POST_TOOL_MATCHER)):
+                entries = group.get(event)
+                if not isinstance(entries, list) or len(entries) != 1:
+                    fail(f"antigravity {event}: expected grouped list of 1 entry, got {entries!r}")
+                else:
+                    entry = entries[0]
+                    if not isinstance(entry, dict) or entry.get("matcher") != want_matcher:
+                        fail(f"antigravity {event}: matcher {entry.get('matcher') if isinstance(entry, dict) else None!r}, want {want_matcher!r}")
+                    handlers = entry.get("hooks") if isinstance(entry, dict) else None
+                    if not isinstance(handlers, list) or len(handlers) != 1:
+                        fail(f"antigravity {event}: expected 1 handler, got {handlers!r}")
+                    elif handlers[0].get("type") != "command" or not isinstance(handlers[0].get("command"), str):
+                        fail(f"antigravity {event}: invalid handler {handlers[0]!r}")
 
     if not AGY_MANIFEST.is_file():
         fail(f"antigravity: missing {AGY_MANIFEST.relative_to(ROOT)}")
