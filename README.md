@@ -54,12 +54,15 @@ codex plugin add brot@bitrot-sanitation-skill
   untrusted hook. Hooks are on by default; `features.hooks = false` or a
   managed `requirements.toml` turns them off.
 - **Upgrade:** upgrading the `brot` CLI binary alone requires no re-trust.
-  Upgrading the plugin (`codex plugin marketplace upgrade bitrot-sanitation-skill && codex plugin add brot@bitrot-sanitation-skill`)
-  changes Codex's plugin bundle fingerprint (`trusted_content_hash`), so open
-  `/hooks` again and re-trust the brot hooks after a plugin release.
+  On `codex-cli 0.172.0`, upgrading the plugin bundle
+  (`codex plugin marketplace upgrade bitrot-sanitation-skill && codex plugin add brot@bitrot-sanitation-skill`)
+  changed Codex's bundle fingerprint (`trusted_content_hash`) on `0.1.1 -> 0.1.2`
+  even with unchanged hooks (manifest-only version bumps were not separately
+  bisected), so open `/hooks` and re-trust the brot hooks after a plugin
+  release.
 - **Verify:** start a new session, then run `brot doctor`. The `hooks` section
-  shows `codex` as declared and firing (`brot` reports Codex trust as unknown
-  because it does not recompute Codex's hook hashes).
+  shows `codex` as `declared, trust unknown` (because `brot` does not recompute
+  Codex's hook hashes) with recent events once the hooks fire.
 - **Uninstall:** `codex plugin remove brot@bitrot-sanitation-skill`.
 
 ## Muse
@@ -72,14 +75,16 @@ muse plugins approve brot
 
 - **Approve:** Muse runs a plugin hook only after it is approved. Approval is
   per hook. Upgrading the `brot` CLI binary alone requires no re-approval.
-  Upgrading the plugin bundle invalidates Muse's hook definition hashes whenever
-  non-manifest files under `plugins/brot/` change (including `compat.toml` or
-  `SKILL.md`).
-- **Upgrade:** on Muse 1.4.25 Git marketplaces, `marketplace update` creates a
-  new generation path, so upgrade and re-approve with:
+  On Muse `1.4.25`, upgrading the plugin bundle invalidates Muse's hook
+  definition hashes whenever files under `plugins/brot/` change outside
+  `version`/`description` in `.muse-plugin/plugin.json` (including
+  `compat.toml` and `skills/brot/SKILL.md`).
+- **Upgrade:** on Muse `1.4.25` Git marketplaces, `marketplace update` creates
+  a new generation path, so upgrade and re-approve with:
   `muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot`.
 - **Verify:** start a new session, then run `brot doctor`. The `hooks` section
-  shows `muse` as declared, trusted, and firing.
+  shows `muse` as `declared, trusted` (with approval recorded for 8 of 8 brot
+  hooks) and recent events once the hooks fire.
 - **Uninstall:** `muse plugins remove brot`.
 
 ## OpenCode
