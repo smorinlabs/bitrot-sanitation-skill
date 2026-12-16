@@ -53,8 +53,13 @@ codex plugin add brot@bitrot-sanitation-skill
 - **Trust:** open `/hooks` in Codex and trust each brot hook. Codex skips an
   untrusted hook. Hooks are on by default; `features.hooks = false` or a
   managed `requirements.toml` turns them off.
+- **Upgrade:** upgrading the `brot` CLI binary alone requires no re-trust.
+  Upgrading the plugin (`codex plugin marketplace upgrade bitrot-sanitation-skill && codex plugin add brot@bitrot-sanitation-skill`)
+  changes Codex's plugin bundle fingerprint (`trusted_content_hash`), so open
+  `/hooks` again and re-trust the brot hooks after a plugin release.
 - **Verify:** start a new session, then run `brot doctor`. The `hooks` section
-  shows `codex` as declared, trusted and firing.
+  shows `codex` as declared and firing (`brot` reports Codex trust as unknown
+  because it does not recompute Codex's hook hashes).
 - **Uninstall:** `codex plugin remove brot@bitrot-sanitation-skill`.
 
 ## Muse
@@ -66,10 +71,15 @@ muse plugins approve brot
 ```
 
 - **Approve:** Muse runs a plugin hook only after it is approved. Approval is
-  per hook. A release that changes a hook needs a new approval, and its
-  release notes say so.
+  per hook. Upgrading the `brot` CLI binary alone requires no re-approval.
+  Upgrading the plugin bundle invalidates Muse's hook definition hashes whenever
+  non-manifest files under `plugins/brot/` change (including `compat.toml` or
+  `SKILL.md`).
+- **Upgrade:** on Muse 1.4.25 Git marketplaces, `marketplace update` creates a
+  new generation path, so upgrade and re-approve with:
+  `muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot`.
 - **Verify:** start a new session, then run `brot doctor`. The `hooks` section
-  shows `muse` as declared, approved and firing.
+  shows `muse` as declared, trusted, and firing.
 - **Uninstall:** `muse plugins remove brot`.
 
 ## OpenCode
@@ -116,7 +126,9 @@ agy plugin validate ./plugins/brot   # 0 errors (warns only on Claude's hooks/ho
 ```
 
 Hook text must not change between releases unless the release notes flag it:
-Codex and Muse approve each hook by its definition. See `docs/design.md` §3.3.
+keeping hook commands unchanged preserves zero-re-approval upgrades for the
+`brot` CLI binary and keeps hook review diffs minimal across plugin releases.
+See `docs/design.md` §3.3 for the observed Codex and Muse bundle-hashing rules.
 
 This repository uses the standalone `harness-kit` marketplace layout (home 5),
 which ordinarily follows the `<purpose>-harness` naming convention; the name
