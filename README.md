@@ -81,7 +81,9 @@ muse plugins approve brot
   `compat.toml` and `skills/brot/SKILL.md`).
 - **Upgrade:** on Muse `1.4.25` Git marketplaces, `marketplace update` creates
   a new generation path, so upgrade and re-approve with:
-  `muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot`.
+  `muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot`
+  (note: `muse plugins remove brot` clears saved `runtime_capabilities` entries
+  before `approve` recreates them).
 - **Verify:** start a new session, then run `brot doctor`. The `hooks` section
   shows `muse` as `declared, trusted` (with approval recorded for 8 of 8 brot
   hooks) and recent events once the hooks fire.
