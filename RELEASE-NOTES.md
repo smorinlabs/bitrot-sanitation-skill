@@ -1,5 +1,18 @@
 # Release notes
 
+## v0.3.0 (2026-12-17)
+
+**Supports `brot` 0.10.0. Hook definitions are unchanged on every harness.** `brot` 0.10 changes wording and output only; its exit codes, error codes and error envelope are unchanged.
+
+### Added
+- `compat.toml` accepts `brot >=0.9.0, <0.11.0` (was `<0.10.0`); the skill page, design doc and installation guide state the same range.
+- `cleanup.md`: decide by error code and JSON fields (`code`, `outcome`, `kind`); message text only tells the `BROT502` cases apart. New `BROT502` row and case table (recorded as gone, dry run, corrected, existence race, cannot be confirmed): never retry `BROT502` blindly, and run `brot doctor --fix` before repeating a dry run that saw a correction.
+- `cleanup.md`: `BROT503` names every gate in one refusal on 0.10+, plus the stored-gone texts; batch exit 1 versus `--fail-fast` exit 5; plain-language plan effect lines; archive cleanup deletes Git-ignored files, which must be reported before cleaning.
+- `registration.md`: the 0.10 missing-path warning and `missing_on_disk`; the four needs-validation labels (0.9 labels every such object `auto-detected`); hook context may label differently from `brot blocker list`; which `--session` routes work for unattributed callers.
+- `degraded-modes.md`: with no brot database, hooks record nothing (including the pre-tool delete guard) until `brot doctor --fix` creates it.
+
+> **Upgrade & re-approval on Codex and Muse (DS-05):** this release changes files under `plugins/brot/` (skill references and `compat.toml`), so Codex and Muse ask you to re-trust or re-approve the plugin after upgrading. Use the same commands as in v0.2.0 below. Claude Code: `claude plugin marketplace update bitrot-sanitation-skill && claude plugin update brot@bitrot-sanitation-skill`.
+
 ## v0.2.0 (2026-12-16)
 
 **Hooks: Claude Code, Codex, and Muse hook definitions are unchanged (`HC-06a`). Antigravity adds `PreToolUse` (`run_command`).**
