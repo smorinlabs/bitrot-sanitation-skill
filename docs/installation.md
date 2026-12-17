@@ -199,7 +199,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 
 *(Muse also supports `muse skills install` / `muse skills list` in addition to shared `~/.agents/skills` discovery.)*
 
-> **If you copy instead of symlink:** copying only `plugins/brot/skills/brot` removes `../../compat.toml`, so the skill's automatic version-range check will not find `compat.toml`, and `git pull` will not update your copy. Keep `compat.toml` two levels above the copied `skills/brot/` directory (or verify `brot --version -o json` manually against `>=0.9.0, <0.10.0`) and re-copy after pulling updates.
+> **If you copy instead of symlink:** copying only `plugins/brot/skills/brot` removes `../../compat.toml`, so the skill's automatic version-range check will not find `compat.toml`, and `git pull` will not update your copy. Keep `compat.toml` two levels above the copied `skills/brot/` directory (or verify `brot --version -o json` manually against `>=0.9.0, <0.11.0`) and re-copy after pulling updates.
 
 **What changes without hooks:**
 - The agent registers objects explicitly with `brot object register` instead of relying on automatic post-tool capture.
