@@ -1,78 +1,147 @@
 # bitrot-sanitation-skill
 
-Plugin and skill that teach coding agents to track and safely clean up what
-they create, using the `brot` CLI.
+**Teach your coding agent to track what it creates and clean up safely with [`brot`](https://github.com/smorinlabs/bitrot-sanitation).**
 
-`brot` is a per-machine registry of the objects agents create: worktrees,
-branches, pull requests, files, and cloud resources. Its cleanup command checks
-before it deletes. This plugin connects `brot` to five coding agents:
+5 harnesses (**Claude Code** · **Codex** · **Muse** · **OpenCode** · **Antigravity**) · Thin hooks + disciplined Agent Skill · Install as **Hooks + Skill**, **Hooks only**, or **Skill only**
 
-- **Hooks** call `brot hook <harness> <event>` on session start and end (or turn
-  stop on Antigravity), before shell commands (optional `[guard]` raw-delete
-  guard), after shell commands and file writes, and on subagent and compaction
-  events (`post-compact` re-injects tracked objects and blockers). `brot`
-  registers what it recognises.
-- **The `brot` skill** teaches the agent to register what the hooks miss, record
-  blockers, inspect and follow `[clean] policy` and `[delete.mode-by-type]`,
-  clean up and restore soft-deleted objects only through `brot`, and write an
-  end-of-session report.
+[Why](#why-this-layer) · [Hooks vs. Skill](#hooks-vs-skill) · [Agent Session](#see-it-in-an-agent-session) · [The Skill](#what-the-skill-teaches-your-agent) · [Harnesses](#supported-harnesses) · [Install Modes](#choose-how-to-install) · [Install](#installation) · [Verify](#3-verify) · [Docs](#documentation)
 
-| Harness | What ships | Consent step |
+---
+
+## Why This Layer?
+
+[`brot`](https://github.com/smorinlabs/bitrot-sanitation) provides the per-machine SQLite cleanup registry, blockers, and safe-delete CLI—but a CLI on your `PATH` doesn't stop a coding agent from forgetting a worktree after `/compact`, skipping scratch files and cloud resources, or running raw `rm -rf`, `git worktree remove`, and `git branch -D`.
+
+This repository is the **agent-facing layer** for `brot`. It connects Claude Code, Codex, Muse, OpenCode, and Antigravity to `brot` through two complementary pieces:
+
+- **Hooks** (`brot hook <harness> <event>`, plus the OpenCode V2 event-mapping module) capture supported creations automatically, maintain session/subagent lineage, inject reminders, and wire in the optional `[guard]` raw-delete check.
+- **The `brot` Agent Skill** ([`plugins/brot/skills/brot/SKILL.md`](plugins/brot/skills/brot/SKILL.md)) gives agents the judgment and discipline hooks cannot provide: registering what hooks miss, managing blockers, obeying your cleanup policy and safety boundaries, adopting orphans, and writing end-of-session reports.
+
+---
+
+## Hooks vs. Skill
+
+**Hooks automate the plumbing. The skill governs judgment.** Install both together, or either one on its own:
+
+| Responsibility | Hooks | `brot` Skill |
 |---|---|---|
-| Claude Code | `plugins/brot/hooks/hooks.json` and the skill | Enable the plugin |
-| Codex | `plugins/brot/hooks/codex-hooks.json` and the skill | Trust each hook in `/hooks` |
-| Muse | `plugins/brot/.muse-plugin/plugin.json` (native hooks and the skill) | `muse plugins approve brot` |
-| OpenCode | `plugins/brot/opencode/brot.js` | None: plugin files load as code |
-| Antigravity | `plugins/brot/hooks.json` (generated from `hooks/antigravity-hooks.json`), `.antigravity-plugin/plugin.json`, and the skill | None: enabled plugin hooks run on install |
+| **Worktrees, branches, PRs, new files** | Best-effort automatic capture from supported shell/file tool calls *(excludes harness/scratch paths; Antigravity omits PR stdout)* | Validates hook registrations before cleanup; explicitly registers everything hooks miss |
+| **Scratch dirs, cloud resources, unhooked edits** | Not observable by shell/file hooks | Registers explicitly with notes, blockers, and print-only cloud delete commands |
+| **Preventing raw deletes** | Opt-in `[guard]` pre-tool check (`off` by default; `warn`/`block` on recognized raw-delete shell commands; fail-open) | Enforces the iron law (*never raw-delete tracked objects; register unregistered items first*) even when `[guard]` is off |
+| **Cleanup consent & risk handling** | None (hooks never delete anything) | Inspects effective `[clean] policy` and `brot object clean <id> --dry-run` before cleanup; honors confirmation rules, hard stops, `ignored, deleted` warnings, and `--force-agent` limits |
+| **Reminders & session lineage** | Records session/subagent links; injects cleared/open agent blockers on `session-start` and bounded objects + blockers on `post-compact` *(except Antigravity)* | Manages checked & agent blockers, adopts dead-session orphans explicitly, hands off `brot session link`, and writes the end-of-session report |
+| **Missing `brot` / inactive hooks** | Fail open without blocking tool calls *(Claude Code/Codex exit `0`; Antigravity prints `{}`; OpenCode catches spawn errors; Muse fails non-blockingly)* | If `brot` is missing: gives install instructions and **stops registering**. If `brot` works but hooks aren't firing: diagnoses via `brot doctor`, reports once per session, and continues registering manually |
 
-The hooks contain no logic. When `brot` is not installed they do nothing
-(Antigravity hooks emit `{}` to satisfy its JSON output contract).
+---
 
-## Prerequisite: install `brot`
+## See It in an Agent Session
 
-Installing this plugin does not install `brot`. Install it first, then check:
+### What happens automatically (with hooks)
 
-```sh
-brot --version -o json     # version, schema_version, and capabilities; range in plugins/brot/compat.toml
+- **Best-effort capture:** `git worktree add`, `git checkout -b` / `git switch -c` / `git branch`, `gh pr create` (except Antigravity), and new files outside a git repo (Claude Code `Write`, Antigravity `write_file`/`write_to_file`, subject to exclusions) register automatically as `needs_validation`.
+- **Reminders across sessions & compaction:** `session-start` reminds the agent of newly cleared blockers and still-open agent blockers (when any exist); `post-compact` (Claude Code, Codex, Muse, OpenCode) re-injects a bounded summary of tracked objects, newly cleared blockers, and all open blockers from stored rows.
+- **Opt-in raw-delete guard:** When `[guard] mode` is `warn` or `block` (default `off`) with a valid config and initialized database, `pre-tool` flags or blocks recognized raw deletes (`rm`, `rmdir`, `unlink`, `git worktree remove`, `git branch -d/-D`, `gh pr close`) targeting tracked objects or deny-listed paths. *(On OpenCode, `deny` blocks immediately while `warn` queues a warning for the next context callback.)*
+
+### What you ask your agent (with the `brot` skill)
+
+| When you say… | What the `brot` skill makes the agent do |
+|---|---|
+| *"Track `./tmp/bench-out` until PR #42 merges or closes."* | Registers the directory via `brot object register` and attaches a machine-checked `--condition pr-merged-or-closed` blocker. |
+| *"Don't delete `./tmp/bench-out` until PR #42 is actually merged (not just closed)."* | Uses an agent-checked blocker (`--text "keep until PR #42 is verified merged"`) because `pr-merged-or-closed` also clears on closed/unmerged PRs. |
+| *"What's still open from this session?"* | Lists tracked objects, statuses, and blockers from `brot` (after session attribution is confirmed). |
+| *"Clean up this worktree with `--mode archive`."* | Checks effective `[clean] policy` and runs `brot object clean <id> --mode archive --dry-run` first; surfaces any refusals and every `ignored, deleted` file (Git-ignored files such as `.env` are **not** archived and are deleted permanently); confirms if policy requires; cleans and reports the exact undo/restore command (`brot object restore <id>`). |
+| *"Restore the archived worktree."* | Runs `brot object restore <id>` to restore HEAD, staged/unstaged patches, and non-ignored untracked files *(note: default worktree cleanup saves a Git backup ref rather than an archive; `brot object restore` requires `--mode archive` for worktrees, `quarantine` for files/dirs, or `backup-ref` for local branches)*. |
+| *"Pick up the leftover worktree from yesterday's crashed session."* | Lists orphaned objects in the directory, asks before running `brot object adopt` / `brot session adopt`, and never cleans an unadopted orphan. |
+| *"Tie this off"* / *"Done for today."* | Produces the structured end-of-session report below. |
+
+### Example end-of-session report
+
+```text
+Outstanding objects from this session:
+- obj_1 (worktree) /work/app-fix — status: blocked
+  Open blockers: blk_1 (pr-merged-or-closed: https://github.com/org/app/pull/42)
+  Once unblocked: brot object clean obj_1
+- obj_2 (file) /tmp/bench-out.json — status: blocked
+  Open blockers: blk_2 (agent: "keep until benchmark numbers are reviewed")
+  Once unblocked: brot object clean obj_2
+
+Orphaned objects in this directory: 1 (obj_3, worktree /work/old-spike — ask to adopt before cleaning).
+Quarantined / archived items waiting for manual purge: 2 (`brot quarantine list`).
 ```
 
-After upgrading `brot` from `0.8.x` to `0.9.0`, run `brot doctor --fix` once to
-migrate the local database schema (`v6 → v7`).
+---
 
-## Claude Code
+## What the Skill Teaches Your Agent
+
+The [`brot` skill](plugins/brot/skills/brot/SKILL.md) turns `brot` into a repeatable operating discipline:
+
+- **Iron law against raw deletes + Red Flags table:** Agents never run raw `rm`, `git worktree remove`, `git branch -D`, or `gh pr close` on tracked objects, and register unregistered objects first so every delete runs `brot`'s checks. A Red Flags table counters common LLM shortcuts (*"it's just a scratch file"*, *"the user said clean up"*, *"the dry run looks fine"*).
+- **Fills harness blind spots:** Registers artifacts hooks cannot capture—cloud resources (with print-only delete commands), scratch directories, custom objects, Codex `apply_patch`, Muse/OpenCode file writes, and PRs created in Antigravity.
+- **Obeys `[clean] policy` and safety boundaries:** Checks `brot config view --show-origin -o json` and `brot object clean <id> --dry-run` (or `-o json`) before cleanup; waits for explicit approval when your policy requires it; never passes `--on-behalf-of user --yes` without explicit approval in the session; never bypasses `hard-stop` or deny-list (`BROT505`) refusals; never runs `--force-agent` unless you ask (passing your words as `--reason`); and never runs `brot quarantine purge` unasked.
+- **Honest undo reporting:** Reports each cleaned object's actual mode, accepted soft risks, `preserved_branch` (for PRs), and exact undo/restore command returned by `brot`—never describing irreversible cloud deletes or ignored files as restorable.
+- **Progressive disclosure & clean triggers:** Compact `SKILL.md` triggers on tracking/cleanup work (explicitly carved against `session-loose-ends`); detailed procedures live in [`references/`](plugins/brot/skills/brot/references/) and load on demand.
+
+For CLI flags, full `brot_config.toml` configuration (`[clean] policy`, `[delete.mode-by-type]`, `[guard] mode`), and safe-delete internals, see [`smorinlabs/bitrot-sanitation`](https://github.com/smorinlabs/bitrot-sanitation#configuration).
+
+---
+
+## Supported Harnesses
+
+| Harness | What ships | Hook coverage & key limits | Consent step |
+|---|---|---|---|
+| **Claude Code** | `plugins/brot/hooks/hooks.json` + skill | 8 events (`SessionStart`, `SessionEnd`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`, `PostCompact`) | Enable the plugin |
+| **Codex** | `plugins/brot/hooks/codex-hooks.json` + skill | 7 events (no `PostToolUseFailure`); `apply_patch` file writes require explicit registration | Trust each hook in `/hooks` |
+| **Muse** | `plugins/brot/.muse-plugin/plugin.json` (native hooks + skill) | 8 events (`pre-tool` runs on every tool call; measured 8.9 ms p95 on `brot 0.8.2`); direct binary argv (non-blocking failure if `brot` is absent); file writes require explicit registration | `muse plugins approve brot` |
+| **OpenCode** | `plugins/brot/opencode/brot.js` + skill | V2 server module (OpenCode 2.3.0+, event-mapping exception per `HC-06`); handles `pre-tool` (`deny` blocks, `warn` queues for next context), `post-compact`, subagents, fork forwarding (parent link not guaranteed), and `/clear` linkage (when exactly one other root session is live); file writes require explicit registration | None (loads as code) |
+| **Antigravity** | `plugins/brot/hooks.json` (from `hooks/antigravity-hooks.json`), `.antigravity-plugin/plugin.json`, `.agents/plugins.json`, + skill | 4 events (`SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`); no `SessionEnd`, `PostCompact`, or subagent hooks; PRs created via `gh pr create` must be registered manually; emits `{}` when `brot` is absent | None (runs when enabled; `agy plugin enable brot` if disabled) |
+
+---
+
+## Choose How to Install
+
+You always install the **`brot` CLI** first, then pick your integration mode (letters match [`bitrot-sanitation/docs/setup.md`](https://github.com/smorinlabs/bitrot-sanitation/blob/main/docs/setup.md)):
+
+| Mode | What you get | Best when… |
+|---|---|---|
+| **[Mode A: Hooks + Skill *(Recommended)*](#mode-a-hooks-and-skill-recommended)** | Full plugin: best-effort auto-capture, session/subagent lineage, reminders, opt-in `[guard]`, *plus* the `brot` skill's judgment and wrap-up workflows. | You use Claude Code, Codex, Muse, OpenCode, or Antigravity and want the complete workflow. |
+| **[Mode B: Hooks only (no skill)](#mode-b-hooks-only-no-skill)** | Passive auto-tracking, session/subagent lineage, reminders, and opt-in `[guard]` without adding the skill to agent context. | You prefer driving validation and cleanup yourself from the `brot` CLI. |
+| **[Mode C: Skill only (no hooks)](#mode-c-skill-only-no-hooks)** | Full agent skill workflows (explicit registration, blockers, policy-compliant `--dry-run` cleanup, restore, orphan adoption, end reports) with zero hooks running. | Hooks are disabled/restricted, you want zero hook approval steps, or you use another Agent Skills client. |
+
+---
+
+## Installation
+
+### 1. Prerequisite: Install `brot`
+
+Installing this plugin does **not** install `brot`. Install the CLI from [`smorinlabs/bitrot-sanitation`](https://github.com/smorinlabs/bitrot-sanitation) first (supported range in [`plugins/brot/compat.toml`](plugins/brot/compat.toml)):
+
+```sh
+cargo install --git https://github.com/smorinlabs/bitrot-sanitation.git --locked
+brot --version -o json   # verify version, schema_version, and capabilities
+brot doctor --fix        # on a fresh install, initialize brot.db before your first session
+```
+
+*(On an existing installation or after upgrading `brot`, run report-only `brot doctor` first—`brot doctor --fix` also updates statuses and recovers interrupted cleans/purges machine-wide.)*
+
+### 2. Install Your Chosen Mode
+
+#### Mode A: Hooks and Skill (Recommended)
+
+**Claude Code** *(enable the plugin when prompted)*:
 
 ```sh
 claude plugin marketplace add smorinlabs/bitrot-sanitation-skill
 claude plugin install brot@bitrot-sanitation-skill
 ```
 
-- **Verify:** start a new session, then run `brot doctor`. The `hooks` section
-  shows `claude-code` as declared and firing.
-- **Uninstall:** `claude plugin uninstall brot@bitrot-sanitation-skill`.
-
-## Codex
+**Codex** *(then open `/hooks` in Codex and trust each `brot` hook)*:
 
 ```sh
 codex plugin marketplace add smorinlabs/bitrot-sanitation-skill
 codex plugin add brot@bitrot-sanitation-skill
 ```
 
-- **Trust:** open `/hooks` in Codex and trust each brot hook. Codex skips an
-  untrusted hook. Hooks are on by default; `features.hooks = false` or a
-  managed `requirements.toml` turns them off.
-- **Upgrade:** upgrading the `brot` CLI binary alone requires no re-trust.
-  On `codex-cli 0.172.0`, upgrading the plugin bundle
-  (`codex plugin marketplace upgrade bitrot-sanitation-skill && codex plugin add brot@bitrot-sanitation-skill`)
-  changed Codex's bundle fingerprint (`trusted_content_hash`) on `0.1.1 -> 0.1.2`
-  even with unchanged hooks (manifest-only version bumps were not separately
-  bisected), so open `/hooks` and re-trust the brot hooks after a plugin
-  release.
-- **Verify:** start a new session, then run `brot doctor`. The `hooks` section
-  shows `codex` as `declared, trust unknown` (because `brot` does not recompute
-  Codex's hook hashes) with recent events once the hooks fire.
-- **Uninstall:** `codex plugin remove brot@bitrot-sanitation-skill`.
-
-## Muse
+**Muse**:
 
 ```sh
 muse plugins marketplace add bitrot-sanitation-skill https://github.com/smorinlabs/bitrot-sanitation-skill.git
@@ -80,80 +149,114 @@ muse plugins install brot@bitrot-sanitation-skill
 muse plugins approve brot
 ```
 
-- **Approve:** Muse runs a plugin hook only after it is approved. Approval is
-  per hook. Upgrading the `brot` CLI binary alone requires no re-approval.
-  On Muse `1.4.25`, upgrading the plugin bundle invalidates Muse's hook
-  definition hashes whenever files under `plugins/brot/` change outside
-  `version`/`description` in `.muse-plugin/plugin.json` (including
-  `compat.toml` and `skills/brot/SKILL.md`).
-- **Upgrade:** on Muse `1.4.25` Git marketplaces, `marketplace update` creates
-  a new generation path, so upgrade and re-approve with:
-  `muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot`
-  (note: `muse plugins remove brot` clears saved `runtime_capabilities` entries
-  before `approve` recreates them).
-- **Verify:** start a new session, then run `brot doctor`. The `hooks` section
-  shows `muse` as `declared, trusted` (with approval recorded for 8 of 8 brot
-  hooks) and recent events once the hooks fire.
-- **Uninstall:** `muse plugins remove brot`.
-
-## OpenCode
-
-OpenCode loads plugin files from its config directory. Copy or symlink the
-module there, and the skill into a skills directory OpenCode reads:
+**OpenCode** *(requires OpenCode 2.3.0+; if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's absolute path)*:
 
 ```sh
-git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 mkdir -p ~/.config/opencode/plugins ~/.config/opencode/skills
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
+ln -s "$CLONE_DIR/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
-- **Verify:** start a new session, then run `brot doctor`. The `hooks` section
-  shows `opencode` as declared and firing.
-- **Uninstall:** remove the two symlinks.
-
-## Antigravity
-
-Install the plugin from a local checkout (the repo also ships
-`.agents/plugins.json`, so Antigravity discovers `plugins/brot` automatically
-when this repo is opened as a workspace):
+**Antigravity** *(if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's path; repo also ships `.agents/plugins.json` for workspace discovery)*:
 
 ```sh
-git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git
-agy plugin install ./bitrot-sanitation-skill/plugins/brot
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+agy plugin install "$CLONE_DIR/plugins/brot"
 ```
 
-- **Inspect:** run `agy plugin list` (or `/hooks` inside Antigravity CLI) to
-  confirm the plugin is enabled and its hooks loaded. Antigravity runs enabled
-  plugin hooks without a separate hook-trust step.
-- **Verify:** start a new session, then run `brot doctor`. The `hooks` section
-  shows `antigravity` as declared and firing.
-- **Uninstall:** `agy plugin uninstall brot`.
+#### Mode B: Hooks Only (No Skill)
+
+Wire only the hook definitions from `plugins/brot/` into your harness, skipping `skills/brot`:
+
+- **OpenCode:** symlink only [`plugins/brot/opencode/brot.js`](plugins/brot/opencode/brot.js) into `~/.config/opencode/plugins/brot.js`.
+- **Claude Code / Codex / Antigravity:** merge [`plugins/brot/hooks/hooks.json`](plugins/brot/hooks/hooks.json), [`plugins/brot/hooks/codex-hooks.json`](plugins/brot/hooks/codex-hooks.json), or [`plugins/brot/hooks.json`](plugins/brot/hooks.json) into your harness's hooks config.
+- **Muse:** install a local plugin containing only `capabilities.hooks` from [`plugins/brot/.muse-plugin/plugin.json`](plugins/brot/.muse-plugin/plugin.json), then run `muse plugins approve brot`.
+
+See **[`docs/installation.md#mode-b-hooks-only-no-skill`](docs/installation.md#mode-b-hooks-only-no-skill)** for exact paths, maintenance steps, and `needs_validation` handling.
+
+#### Mode C: Skill Only (No Hooks)
+
+Clone this repo (or point `CLONE_DIR` to an existing clone's absolute path) and **symlink** [`plugins/brot/skills/brot`](plugins/brot/skills/brot) so `../../compat.toml` stays resolvable and `git pull` updates the skill in place:
+
+```sh
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+```
+
+Then symlink into the skills directory your harness reads:
+
+```sh
+# Shared Agent Skills dir (Antigravity, Codex, Muse, and tools reading ~/.agents/skills)
+mkdir -p ~/.agents/skills
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
+```
+
+```sh
+# Claude Code
+mkdir -p ~/.claude/skills
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.claude/skills/brot
+```
+
+```sh
+# OpenCode
+mkdir -p ~/.config/opencode/skills
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
+```
+
+*(For Agent Skills clients outside the 5 recognized harnesses, set a stable `BROT_SESSION=other:<session-id>` so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
+
+### 3. Verify
+
+Run three independent checks—`brot doctor` alone cannot prove the *current* agent shell's session ID or that the skill loaded:
+
+1. **Database & hooks (Modes A and B):** start a new session in your harness, then run `brot doctor` from a terminal to confirm the DB is healthy and your harness shows as declared with fresh events. *(Note: `brot doctor`'s `attribution` summary is machine-wide over 7 days and can report `working` from an earlier run.)*
+2. **Current agent shell attribution (Modes A, B, and C):** run the disposable `custom`-object probe in **[`docs/installation.md#2-check-current-agent-shell-attribution-modes-a-b-and-c`](docs/installation.md#2-check-current-agent-shell-attribution-modes-a-b-and-c)** inside your agent's shell and confirm the session matches `brot session list` before relying on session-scoped `brot object list`.
+3. **Skill discovery (Modes A and C):** confirm your harness lists the `brot` skill (e.g., `agy plugin list`, `muse skills list`, or `/skills`) and ask the agent *"Check `brot` status for this session."*
+
+### Full-Plugin (Mode A) Upgrades, Re-Trust & Uninstall
+
+Upgrading the **`brot` CLI binary alone** requires **zero** hook re-approval on any harness. Upgrading **this plugin bundle** requires re-trusting in Codex (`/hooks`) and re-approving in Muse because both fingerprint files inside `plugins/brot/`.
+
+| Harness | Uninstall (Mode A) | Upgrade & re-trust (Mode A) |
+|---|---|---|
+| **Claude Code** | `claude plugin uninstall brot@bitrot-sanitation-skill` | `claude plugin marketplace update bitrot-sanitation-skill && claude plugin update brot@bitrot-sanitation-skill` |
+| **Codex** | `codex plugin remove brot@bitrot-sanitation-skill` | `codex plugin marketplace upgrade bitrot-sanitation-skill && codex plugin add brot@bitrot-sanitation-skill`, then re-trust in `/hooks` |
+| **Muse** | `muse plugins remove brot` | `muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot` |
+| **OpenCode** | Remove both symlinks in `~/.config/opencode/` | `git -C "$CLONE_DIR" pull` |
+| **Antigravity** | `agy plugin uninstall brot` | `git -C "$CLONE_DIR" pull && agy plugin install "$CLONE_DIR/plugins/brot"` |
+
+For **Mode B (Hooks only)** and **Mode C (Skill only)** upgrade/uninstall steps—and full Codex/Muse hash-invalidation notes—see **[`docs/installation.md`](docs/installation.md)**. *(Do not use the Mode A Muse marketplace command on a Mode B local hooks-only bundle unless you intend to switch to Hooks + Skill.)*
+
+---
+
+## Documentation
+
+- **[`docs/installation.md`](docs/installation.md)** — Full Mode A/B/C install, upgrade/re-trust caveats, uninstall, and 3-part verification guide
+- **[`docs/skills/brot.md`](docs/skills/brot.md)** — Concise reference for the `brot` skill's triggers, enforced rules, and file layout
+- **[`docs/design.md`](docs/design.md)** — Hook mappings, stability rules (`HC-06a`), Codex/Muse bundle-hashing findings, and verification log
+- **[`docs/requirements.md`](docs/requirements.md)** — Functional requirements and decision log
+- **[`RELEASE-NOTES.md`](RELEASE-NOTES.md)** — Release history and hook-change / re-approval notices
+- **[`smorinlabs/bitrot-sanitation`](https://github.com/smorinlabs/bitrot-sanitation)** — The `brot` CLI, safe-delete engine, configuration reference, and terminal usage
+
+---
 
 ## Development
 
 ```sh
-just gen        # regenerate the Claude Code, Codex, and Antigravity manifests (harness-kit)
+just gen        # regenerate Claude Code, Codex, and Antigravity manifests (harness-kit)
 just gen-check  # fail if any generated manifest is stale
 just test       # hook text, Antigravity structure, missing-brot guard, versions, OpenCode module
 BROT_FIXTURES=<brot-checkout>/tests/fixtures/hooks just test   # also replay captured payloads
 agy plugin validate ./plugins/brot   # 0 errors (warns only on Claude's hooks/hooks.json)
 ```
 
-Hook text must not change between releases unless the release notes flag it:
-keeping hook commands unchanged preserves zero-re-approval upgrades for the
-`brot` CLI binary and keeps hook review diffs minimal across plugin releases.
-See `docs/design.md` §3.3 for the observed Codex and Muse bundle-hashing rules.
+Hook text must stay byte-identical between releases unless the release notes explicitly flag a hook change (`HC-06a`): keeping hook commands unchanged preserves zero-re-approval upgrades for the `brot` CLI binary and keeps review diffs minimal. See [`docs/design.md`](docs/design.md) §3.3 for the observed Codex and Muse bundle-hashing rules.
 
-This repository uses the standalone `harness-kit` marketplace layout (home 5),
-which ordinarily follows the `<purpose>-harness` naming convention; the name
-`bitrot-sanitation-skill` is an intentional naming deviation kept to match the
-companion `bitrot-sanitation` CLI repository (see `docs/requirements.md` OQ-02).
-
-- Requirements: `docs/requirements.md`
-- Design: `docs/design.md`
-- Skill page: `docs/skills/brot.md`
+This repository uses the standalone `harness-kit` marketplace layout (home 5); the repo name `bitrot-sanitation-skill` is an intentional deviation from `<purpose>-harness` to match the companion `bitrot-sanitation` CLI repository (see [`docs/requirements.md`](docs/requirements.md) OQ-02).
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See [`LICENSE`](LICENSE).

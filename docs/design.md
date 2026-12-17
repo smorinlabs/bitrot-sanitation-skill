@@ -144,7 +144,7 @@ References (CV-02):
 | `blockers.md` | How to add, evaluate and resolve blockers |
 | `cleanup.md` | Cleanup policy (`SK-17`), pre-tool guard, plan, modes by type (`SK-21`), restore (`SK-22`), soft risks, hard stops, force rules (`SK-11`), and how to report a delete |
 | `degraded-modes.md` | `brot` missing, version out of range, the DG-06 checks and their fix commands |
-| `harness-claude-code.md`, `harness-codex.md`, `harness-muse.md`, `harness-opencode.md`, `harness-antigravity.md` (currently in `README.md`) | Install, trust/enablement step, verification command (HC-02, HC-10) |
+| `harness-claude-code.md`, `harness-codex.md`, `harness-muse.md`, `harness-opencode.md`, `harness-antigravity.md` (currently in repo docs `README.md` and `docs/installation.md`, not bundled inside `plugins/brot/`) | Install, trust/enablement step, verification command (HC-02, HC-10) |
 
 The skill never uses `--force-agent` unless the user asks for it, and then passes the user's request as `--reason` (OQ-15 (f)).
 
