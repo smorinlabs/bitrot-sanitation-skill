@@ -91,34 +91,36 @@ muse plugins approve brot
 
 ### OpenCode
 
-Requires **OpenCode 2.3.0+** (which sets `OPENCODE_SESSION_ID` in agent shells). OpenCode loads plugin modules and skills from its config directories. Clone the repository (or reuse an existing clone) and symlink both:
+Requires **OpenCode 2.3.0+** (which sets `OPENCODE_SESSION_ID` in agent shells). OpenCode loads plugin modules and skills from its config directories. Clone the repository (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink both:
 
 ```sh
-git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 mkdir -p ~/.config/opencode/plugins ~/.config/opencode/skills
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
+ln -s "$CLONE_DIR/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
 - **Consent:** none (plugin modules load as code).
-- **Upgrade (Mode A):** `git -C bitrot-sanitation-skill pull` (symlinks pick up updated `opencode/brot.js` and `skills/brot` automatically).
+- **Upgrade (Mode A):** `git -C "$CLONE_DIR" pull` (symlinks pick up updated `opencode/brot.js` and `skills/brot` automatically).
 - **Verify:** run the [three verification checks](#verifying-your-setup) below. In `brot doctor`, `opencode` shows as declared with recent events once a session runs.
 - **Uninstall (Mode A):** remove both symlinks (`~/.config/opencode/plugins/brot.js` and `~/.config/opencode/skills/brot`).
 
 ### Antigravity
 
-Install the plugin from a local checkout (this repository also ships [`.agents/plugins.json`](../.agents/plugins.json), so Antigravity discovers `plugins/brot` automatically when this repo is opened as a workspace):
+Install the plugin from a local checkout (if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's path; this repository also ships [`.agents/plugins.json`](../.agents/plugins.json), so Antigravity discovers `plugins/brot` automatically when this repo is opened as a workspace):
 
 ```sh
-git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git
-agy plugin install ./bitrot-sanitation-skill/plugins/brot
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+agy plugin install "$CLONE_DIR/plugins/brot"
 ```
 
 - **Consent / Enablement:** enabled plugin hooks run on install without a separate per-hook trust step. Run `agy plugin list` (or `/hooks` inside Antigravity CLI) to confirm the plugin is enabled and its hooks loaded; if disabled, run `agy plugin enable brot`.
-- **Upgrade (Mode A):** pull the updated checkout and reinstall (run from the parent directory of your clone, or pass `./plugins/brot` from inside the clone):
+- **Upgrade (Mode A):** pull the updated checkout and reinstall:
   ```sh
-  git -C bitrot-sanitation-skill pull
-  agy plugin install ./bitrot-sanitation-skill/plugins/brot
+  git -C "$CLONE_DIR" pull
+  agy plugin install "$CLONE_DIR/plugins/brot"
   ```
 - **Verify:** run the [three verification checks](#verifying-your-setup) below. In `brot doctor`, `antigravity` shows as declared with recent events once a session starts.
 - **Uninstall (Mode A):** `agy plugin uninstall brot`.
@@ -141,13 +143,14 @@ Wire only the hook definitions for your harness:
   - *Upgrade / Uninstall:* re-merge updated hook JSON if a release notes a hook change; remove the `brot` entries from `settings.json` to uninstall.
 - **Codex:** merge the `hooks` object from [`plugins/brot/hooks/codex-hooks.json`](../plugins/brot/hooks/codex-hooks.json) into `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), then open `/hooks` in Codex to trust each hook.
   - *Upgrade / Uninstall:* re-merge updated hook JSON and re-trust in `/hooks` if hooks change; remove the `brot` entries from `hooks.json` to uninstall.
-- **OpenCode:** clone (or reuse your clone) and symlink only the plugin module (skip `skills/brot`):
+- **OpenCode:** clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the plugin module (skip `skills/brot`):
   ```sh
-  git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git
+  CLONE_DIR="$PWD/bitrot-sanitation-skill"
+  git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
   mkdir -p ~/.config/opencode/plugins
-  ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
+  ln -s "$CLONE_DIR/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
   ```
-  - *Upgrade / Uninstall:* `git -C bitrot-sanitation-skill pull` to upgrade; remove `~/.config/opencode/plugins/brot.js` to uninstall.
+  - *Upgrade / Uninstall:* `git -C "$CLONE_DIR" pull` to upgrade; remove `~/.config/opencode/plugins/brot.js` to uninstall.
 - **Antigravity:** merge the `"brot"` hook group from [`plugins/brot/hooks.json`](../plugins/brot/hooks.json) into `~/.gemini/config/hooks.json` (global) or `<repo>/.agents/hooks.json` (workspace).
   - *Upgrade / Uninstall:* re-merge updated hook JSON if hooks change; remove the `"brot"` group from `hooks.json` to uninstall.
 - **Muse:** Muse loads verified hooks from native plugin manifests. Create a local plugin directory containing `.muse-plugin/plugin.json` with `capabilities.hooks` copied from [`plugins/brot/.muse-plugin/plugin.json`](../plugins/brot/.muse-plugin/plugin.json) (omitting `capabilities.skills`), then install and approve it:
@@ -167,10 +170,11 @@ For complete inline JSON blocks ready to copy-paste, see [`bitrot-sanitation`'s 
 
 Use this mode if hooks are restricted in your environment, you want zero hook approval steps, or you use an Agent Skills client without a `brot` hook adapter.
 
-Clone this repo (or reuse an existing clone) and **symlink** [`plugins/brot/skills/brot`](../plugins/brot/skills/brot) into your agent's skills directory. Symlinking (rather than copying) keeps [`plugins/brot/compat.toml`](../plugins/brot/compat.toml) resolvable at `../../compat.toml` when the skill checks `brot`'s version range, and ensures `git pull` updates the skill in place:
+Clone this repo (or skip `git clone` and point `CLONE_DIR` to your existing clone's absolute path) and **symlink** [`plugins/brot/skills/brot`](../plugins/brot/skills/brot) into your agent's skills directory. Symlinking (rather than copying) keeps [`plugins/brot/compat.toml`](../plugins/brot/compat.toml) resolvable at `../../compat.toml` when the skill checks `brot`'s version range, and ensures `git pull` updates the skill in place:
 
 ```sh
-git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 ```
 
 Then run only the snippet(s) for the harness(es) you use:
@@ -178,19 +182,19 @@ Then run only the snippet(s) for the harness(es) you use:
 ```sh
 # Shared Agent Skills dir (Antigravity, Codex, Muse, and tools reading ~/.agents/skills)
 mkdir -p ~/.agents/skills
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/skills/brot" ~/.agents/skills/brot
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 ```
 
 ```sh
 # Claude Code
 mkdir -p ~/.claude/skills
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/skills/brot" ~/.claude/skills/brot
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.claude/skills/brot
 ```
 
 ```sh
 # OpenCode
 mkdir -p ~/.config/opencode/skills
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
 *(Muse also supports `muse skills install` / `muse skills list` in addition to shared `~/.agents/skills` discovery.)*
@@ -204,7 +208,7 @@ ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/skills/brot" ~/.config/opencode
 - **Session attribution on unsupported harnesses:** `brot` automatically reads session IDs from the five recognized harnesses (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`). If you use another Agent Skills client without one of those variables, set a stable `BROT_SESSION=other:<session-id>` (or pass `--session other:<session-id>`) so non-interactive registrations do not record as `unattributed`.
 - Run `brot doctor --discover` periodically to spot unregistered worktrees or branches near tracked repos.
 
-- **Upgrade (Mode C):** `git -C bitrot-sanitation-skill pull` (for symlinked installs; re-copy for copied installs).
+- **Upgrade (Mode C):** `git -C "$CLONE_DIR" pull` (for symlinked installs; re-copy for copied installs).
 - **Uninstall (Mode C):** remove the `brot` symlink (or copied directory) from your skills folder.
 
 ---
@@ -230,7 +234,7 @@ brot doctor
 Ask your agent to run this disposable probe in **one shell command** (without overriding `--session` or session environment variables, except `BROT_SESSION=other:<id>` if you are using an unrecognized harness):
 
 ```sh
-probe_name=$(uuidgen) &&
+probe_name=$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s-%s' "$(date +%s)" "$$") &&
 probe_id=$(brot object register -o name --type custom \
   --subtype setup-check "$probe_name") &&
 brot object view "$probe_id" &&

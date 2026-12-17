@@ -149,20 +149,22 @@ muse plugins install brot@bitrot-sanitation-skill
 muse plugins approve brot
 ```
 
-**OpenCode** *(requires OpenCode 2.3.0+; reuse your clone if already cloned)*:
+**OpenCode** *(requires OpenCode 2.3.0+; if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's absolute path)*:
 
 ```sh
-git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 mkdir -p ~/.config/opencode/plugins ~/.config/opencode/skills
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
+ln -s "$CLONE_DIR/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
-**Antigravity** *(reuse your clone if already cloned; repo also ships `.agents/plugins.json` for workspace discovery)*:
+**Antigravity** *(if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's path; repo also ships `.agents/plugins.json` for workspace discovery)*:
 
 ```sh
-git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git
-agy plugin install ./bitrot-sanitation-skill/plugins/brot
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+agy plugin install "$CLONE_DIR/plugins/brot"
 ```
 
 #### Mode B: Hooks Only (No Skill)
@@ -177,10 +179,11 @@ See **[`docs/installation.md#mode-b-hooks-only-no-skill`](docs/installation.md#m
 
 #### Mode C: Skill Only (No Hooks)
 
-Clone this repo (or reuse an existing clone) and **symlink** [`plugins/brot/skills/brot`](plugins/brot/skills/brot) so `../../compat.toml` stays resolvable and `git pull` updates the skill in place:
+Clone this repo (or point `CLONE_DIR` to an existing clone's absolute path) and **symlink** [`plugins/brot/skills/brot`](plugins/brot/skills/brot) so `../../compat.toml` stays resolvable and `git pull` updates the skill in place:
 
 ```sh
-git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 ```
 
 Then symlink into the skills directory your harness reads:
@@ -188,19 +191,19 @@ Then symlink into the skills directory your harness reads:
 ```sh
 # Shared Agent Skills dir (Antigravity, Codex, Muse, and tools reading ~/.agents/skills)
 mkdir -p ~/.agents/skills
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/skills/brot" ~/.agents/skills/brot
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 ```
 
 ```sh
 # Claude Code
 mkdir -p ~/.claude/skills
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/skills/brot" ~/.claude/skills/brot
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.claude/skills/brot
 ```
 
 ```sh
 # OpenCode
 mkdir -p ~/.config/opencode/skills
-ln -s "$PWD/bitrot-sanitation-skill/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
 *(For Agent Skills clients outside the 5 recognized harnesses, set a stable `BROT_SESSION=other:<session-id>` so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
@@ -222,8 +225,8 @@ Upgrading the **`brot` CLI binary alone** requires **zero** hook re-approval on 
 | **Claude Code** | `claude plugin uninstall brot@bitrot-sanitation-skill` | `claude plugin marketplace update bitrot-sanitation-skill && claude plugin update brot@bitrot-sanitation-skill` |
 | **Codex** | `codex plugin remove brot@bitrot-sanitation-skill` | `codex plugin marketplace upgrade bitrot-sanitation-skill && codex plugin add brot@bitrot-sanitation-skill`, then re-trust in `/hooks` |
 | **Muse** | `muse plugins remove brot` | `muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot` |
-| **OpenCode** | Remove both symlinks in `~/.config/opencode/` | `git -C bitrot-sanitation-skill pull` |
-| **Antigravity** | `agy plugin uninstall brot` | `git -C bitrot-sanitation-skill pull && agy plugin install ./bitrot-sanitation-skill/plugins/brot` |
+| **OpenCode** | Remove both symlinks in `~/.config/opencode/` | `git -C "$CLONE_DIR" pull` |
+| **Antigravity** | `agy plugin uninstall brot` | `git -C "$CLONE_DIR" pull && agy plugin install "$CLONE_DIR/plugins/brot"` |
 
 For **Mode B (Hooks only)** and **Mode C (Skill only)** upgrade/uninstall steps—and full Codex/Muse hash-invalidation notes—see **[`docs/installation.md`](docs/installation.md)**. *(Do not use the Mode A Muse marketplace command on a Mode B local hooks-only bundle unless you intend to switch to Hooks + Skill.)*
 
