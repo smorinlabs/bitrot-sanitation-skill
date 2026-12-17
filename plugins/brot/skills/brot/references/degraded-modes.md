@@ -12,6 +12,13 @@ substitute registry in notes or files.
 cargo install --path <brot-checkout> --locked
 ```
 
+## No `brot` database yet
+
+On a machine with no database, `brot doctor` reports
+`no database at <path> yet: run 'brot doctor --fix' to create it; hooks record nothing until it exists`.
+Hooks, including the pre-tool delete guard, record nothing until then. Tell the
+user to run `brot doctor --fix`.
+
 ## `brot` is outside the supported range
 
 Read the range from `../../../compat.toml` and check `brot --version -o json`,

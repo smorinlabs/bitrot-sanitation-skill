@@ -150,7 +150,7 @@ The skill never uses `--force-agent` unless the user asks for it, and then passe
 
 ## 6. Version compatibility (DS-03)
 
-`plugins/brot/compat.toml` holds `brot = ">=0.9.0, <0.10.0"` (covering Phase 2: post-compact context, stored cleanup policy, selectable soft-delete modes & restore, and the pre-tool raw-delete guard; verified against `brot` 0.9.0). It is the only place the supported range is written down. The skill reads it, runs `brot --version -o json` (checking `version` and `capabilities`), and reports any mismatch with the install command (DG-02). Hooks do not check the range (§1.1).
+`plugins/brot/compat.toml` holds `brot = ">=0.9.0, <0.11.0"` (floor 0.9.0 covers Phase 2: post-compact context, stored cleanup policy, selectable soft-delete modes & restore, and the pre-tool raw-delete guard; 0.10 changes wording only and is verified against `brot` 0.10.0). It is the only place the supported range is written down. The skill reads it, runs `brot --version -o json` (checking `version` and `capabilities`), and reports any mismatch with the install command (DG-02). Hooks do not check the range (§1.1).
 
 ## 7. Tests
 

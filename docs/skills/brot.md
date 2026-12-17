@@ -1,6 +1,6 @@
 # `brot` skill
 
-**Plugin:** `brot` · **Source:** `plugins/brot/skills/brot/` · **Needs:** the `brot` CLI in the range in `plugins/brot/compat.toml` (`>=0.9.0, <0.10.0`)
+**Plugin:** `brot` · **Source:** `plugins/brot/skills/brot/` · **Needs:** the `brot` CLI in the range in `plugins/brot/compat.toml` (`>=0.9.0, <0.11.0`)
 
 ## What it does
 

@@ -21,7 +21,28 @@ current session through each harness's environment variable
 `OPENCODE_SESSION_ID`, or `ANTIGRAVITY_CONVERSATION_ID`).
 
 A hook registration is marked "needs validation" until someone confirms it
-(`brot object validate <obj>`). Codex reports no exit status, so a failed
+(`brot object validate <obj>`). `brot blocker list` (JSON `needs_validation[]`) labels these objects. Recognize
+them by `kind: "needs-validation"`, not by the label. On brot 0.10+ the label
+names the origin; brot 0.9 labels every such object
+`auto-detected; verify before cleanup`, whatever its origin:
+
+| Label | Origin |
+|---|---|
+| `auto-detected; verify before cleanup` | registered by a hook |
+| `registered outside any session; verify before cleanup` | unattributed registration |
+| `imported; verify before cleanup` | from `brot db import` |
+| `needs validation; verify before cleanup` | other rechecks, for example a worktree that reappeared |
+
+Hook context (session-start and post-compact) keeps labelling every such
+object `auto-detected; verify before cleanup`, so it may differ from
+`brot blocker list`. That is expected.
+
+Unattributed callers (no session in the environment) script through
+`--session <id>` of a live session (`brot session list`). Exceptions: setting a
+cloud check command needs a human in a terminal, and `brot db import` needs an
+agent session or a terminal.
+
+Codex reports no exit status, so a failed
 command there may still register an object.
 
 ## Registering by hand
@@ -44,6 +65,12 @@ registration to the same record. Pass `--on-behalf-of user` only when the user
 explicitly asked for that action in this session. A cloud delete command is
 stored and shown in full, so it must not contain a credential. `brot` prints it
 and never runs it.
+
+Registering before creating is expected and legal. On brot 0.10+, registering
+a path that does not exist prints on stderr
+`warning: <path> does not exist; brot records it as gone when 'brot object clean' or 'brot doctor --fix' finds it missing`
+(not when the object is quarantined), and JSON gains `"missing_on_disk": true`.
+`-q` silences the warning.
 
 Blockers can be set at registration time:
 `--blocked-by-pr <url>`, `--blocked-by-path <path>`, `--blocked-by-object <obj>`.
