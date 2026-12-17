@@ -22,7 +22,9 @@ current session through each harness's environment variable
 
 A hook registration is marked "needs validation" until someone confirms it
 (`brot object validate <obj>`). `brot blocker list` (JSON `needs_validation[]`) labels these objects. Recognize
-them by `kind: "needs-validation"`, not by the label:
+them by `kind: "needs-validation"`, not by the label. On brot 0.10+ the label
+names the origin; brot 0.9 labels every such object
+`auto-detected; verify before cleanup`, whatever its origin:
 
 | Label | Origin |
 |---|---|
