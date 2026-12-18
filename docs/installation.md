@@ -150,14 +150,14 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 # Or symlink into ~/.borg1/skills/brot (Borg One's highest-precedence user skills dir).
 
 # Merge the four [[hooks.*]] tables into your user config (always loaded):
-cat "$CLONE_DIR/plugins/brot/hooks/borg1-hooks.toml" >> ~/.borg1/config.toml
+(printf '\n'; cat "$CLONE_DIR/plugins/brot/hooks/borg1-hooks.toml") >> ~/.borg1/config.toml
 ```
 
 *(If `~/.borg1/config.toml` already has `brot-*` hook tables, replace them in place instead of appending duplicates so hook `name`s remain unique.)*
 
 - **Consent / Trust:** user hooks in `~/.borg1/config.toml` load automatically with no per-hook approval step. Project hooks placed in `<repo>/.borg1/config.toml` load only after trusting the repository (`borg1 trust allow` or `/trust on`, recorded in `~/.borg1/trust.toml`).
 - **Upgrade (Mode A):** `git -C "$CLONE_DIR" pull` updates the symlinked skill automatically; re-merge `plugins/brot/hooks/borg1-hooks.toml` only when release notes flag a hook change. Upgrading the `brot` CLI binary alone requires no config edits.
-- **Verify:** run the [three verification checks](#verifying-your-setup) below—confirm `borg1 skills list` (or `/skills` in the TUI) lists `brot`, `brot doctor` reports `borg1` as declared with recent events once a session starts, and the shell attribution probe attributes to your session via `BORG1_SESSION_ID`.
+- **Verify:** run the [three verification checks](#verifying-your-setup) below—confirm `borg1 skills list` (or `/skills` in the TUI) lists `brot` (you can also run `borg1 skills validate "$CLONE_DIR/plugins/brot/skills/brot"`), `brot doctor` reports `borg1` as declared with recent events once a session starts, and the shell attribution probe attributes to your session via `BORG1_SESSION_ID` (exported in both `Bash` and `Monitor`).
 - **Uninstall (Mode A):** remove the four `brot-*` `[[hooks.*]]` tables from `~/.borg1/config.toml` and remove the `~/.agents/skills/brot` (or `~/.borg1/skills/brot`) symlink.
 
 ---
@@ -201,7 +201,7 @@ Wire only the hook definitions for your harness:
   ```
   - *Upgrade / Uninstall:* update your local `brot-hooks-only/.muse-plugin/plugin.json`, run `muse plugins remove brot && muse plugins install ./path/to/brot-hooks-only && muse plugins approve brot` (do **not** run the Mode A marketplace install command unless you want to switch to Hooks + Skill); run `muse plugins remove brot` to uninstall.
 
-For complete inline JSON blocks ready to copy-paste, see [`bitrot-sanitation`'s `docs/setup.md`](https://github.com/smorinlabs/bitrot-sanitation/blob/main/docs/setup.md#mode-b-hooks-only-no-skill).
+For complete inline JSON/TOML blocks ready to copy-paste, see [`plugins/brot/hooks/borg1-hooks.toml`](../plugins/brot/hooks/borg1-hooks.toml) (for Borg One) and [`bitrot-sanitation`'s `docs/setup.md`](https://github.com/smorinlabs/bitrot-sanitation/blob/main/docs/setup.md#mode-b-hooks-only-no-skill).
 
 > **Tip:** Hook-registered objects start as `needs_validation` because hooks carry lower trust than explicit calls. In hooks-only mode, run `brot object validate <id>` before cleaning them—or `brot object validate <id> --keep` to pin an object you want to retain.
 

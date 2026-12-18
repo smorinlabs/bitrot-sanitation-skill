@@ -191,7 +191,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 Then merge the `[[hooks.*]]` tables from [`plugins/brot/hooks/borg1-hooks.toml`](plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded—or into `<repo>/.borg1/config.toml` for a trusted repository):
 
 ```sh
-cat "$CLONE_DIR/plugins/brot/hooks/borg1-hooks.toml" >> ~/.borg1/config.toml
+(printf '\n'; cat "$CLONE_DIR/plugins/brot/hooks/borg1-hooks.toml") >> ~/.borg1/config.toml
 ```
 
 *(If `~/.borg1/config.toml` already contains `brot-*` hook tables, replace them rather than appending duplicates so hook `name`s stay unique.)*
@@ -288,6 +288,7 @@ just gen-check  # fail if any generated manifest is stale
 just test       # hook text, Antigravity & Borg One structure, missing-brot guard, versions, OpenCode module
 BROT_FIXTURES=<brot-checkout>/tests/fixtures/hooks just test   # also replay captured payloads
 agy plugin validate ./plugins/brot   # 0 errors (warns only on Claude's hooks/hooks.json)
+borg1 skills validate ./plugins/brot/skills/brot  # validate Agent Skill frontmatter in Borg One (when borg1 is installed)
 ```
 
 Hook text must stay byte-identical between releases unless the release notes explicitly flag a hook change (`HC-06a`): keeping hook commands unchanged preserves zero-re-approval upgrades for the `brot` CLI binary and keeps review diffs minimal. See [`docs/design.md`](docs/design.md) §3.3 for the observed Codex and Muse bundle-hashing rules.
