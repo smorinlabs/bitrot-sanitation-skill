@@ -7,7 +7,7 @@
 While `brot`'s thin hooks handle deterministic background plumbing (auto-capture
 `C101`–`C401`, opt-in per-rule raw-delete guard `G101`–`G304`, and
 session/compaction reminders), this skill handles agent judgment and cleanup
-discipline across Claude Code, Codex, Muse, OpenCode, Antigravity, and Borg One:
+discipline across Claude Code, Codex, Muse, OpenCode, Antigravity, Borg One, and Pi:
 
 - register objects the hooks missed (and validate hook-captured objects);
 - record blockers;

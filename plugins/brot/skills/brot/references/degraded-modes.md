@@ -33,14 +33,15 @@ flags this skill uses may behave differently outside the range.
 Hooks fail silently: the plugin is disabled, a Codex hook is not trusted, a
 Muse hook is not approved, an Antigravity hook group has `"enabled": false`,
 Borg One hooks are missing from `~/.borg1/config.toml` (or project hooks are in
-an untrusted repo), or a harness update renamed an event. Check once per
-session, and again after a command the hooks should have registered.
+an untrusted repo), a Pi project-local extension lacks project trust, or a
+harness update renamed an event. Check once per session, and again after a
+command the hooks should have registered.
 
 1. **Start check.** `brot session view <harness>:<session-id>` (for example
-   `antigravity:$ANTIGRAVITY_CONVERSATION_ID` or `borg1:$BORG1_SESSION_ID`,
-   recorded by `brot hook <harness> session-start`). A session that `brot` first
-   saw through an explicit command, not a session-start hook, is a sign the
-   start hook is not running.
+   `antigravity:$ANTIGRAVITY_CONVERSATION_ID`, `borg1:$BORG1_SESSION_ID`, or
+   `pi:$PI_SESSION_ID`, recorded by `brot hook <harness> session-start`). A
+   session that `brot` first saw through an explicit command, not a
+   session-start hook, is a sign the start hook is not running.
 2. **Tool check.** After `git worktree add <path>`, `brot object list --json`
    should list `<path>` registered by a hook. Missing means the tool hook is
    not running.
@@ -65,13 +66,16 @@ session, and again after a command the hooks should have registered.
    `brot config validate -o json` to check for an invalid project config trying
    to loosen `clean.policy`, weaken `guard.mode`, or set a `hard` delete mode.
 4. **Report the cause** once per session, in this order: `brot` missing,
-   version out of range (or lacking native `borg1` support on Borg One), plugin
-   not installed or disabled (for Antigravity, `agy plugin enable brot` or
-   `"enabled": true` in `hooks.json`; for OpenCode, remove any `"-brot"` /
-   `"-brot-opencode"` entry in `opencode.json` or `opencode.jsonc`; for Borg
-   One, merge `hooks/borg1-hooks.toml` into `~/.borg1/config.toml` or trust the
-   repo with `borg1 trust allow` for project hooks), Codex hook not trusted,
-   Muse hook not approved. Give the fix from the harness's install page.
+   version out of range (or lacking native `borg1`/`pi` support on Borg One or
+   Pi), plugin not installed or disabled (for Antigravity,
+   `agy plugin enable brot` or `"enabled": true` in `hooks.json`; for OpenCode,
+   remove any `"-brot"` / `"-brot-opencode"` entry in `opencode.json` or
+   `opencode.jsonc`; for Borg One, merge `hooks/borg1-hooks.toml` into
+   `~/.borg1/config.toml` or trust the repo with `borg1 trust allow` for
+   project hooks; for Pi, symlink `plugins/brot/pi/brot.ts` into
+   `~/.pi/agent/extensions/` or install the package globally with `pi install`),
+   Codex hook not trusted, Muse hook not approved, Pi project-local `.pi/`
+   folder not trusted. Give the fix from the harness's install page.
 5. **Keep working.** Register the missed object by hand
    (`references/registration.md`), so the record is still complete.
 
