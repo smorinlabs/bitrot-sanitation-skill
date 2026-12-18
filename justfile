@@ -11,6 +11,7 @@ test:
     python3 -I tests/hooks.py
     node --test tests/opencode.test.mjs
     node --test tests/pi.test.mjs
+    node --test tests/deepseek-harness.test.mjs
 
 all: gen-check test
 

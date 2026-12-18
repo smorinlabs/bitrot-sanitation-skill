@@ -11,19 +11,19 @@ distinct jobs:
 
 - **What hooks do (deterministic background plumbing):** Thin harness callbacks
   (`brot hook <harness> <event>` across Claude Code, Codex, Muse, OpenCode,
-  Antigravity, Borg One (`borg1`), and Pi) auto-capture supported creations as
-  `needs_validation` (`C101`–`C401` plus user-defined `UC001`–`UC999`),
-  non-blockingly auto-close already-tracked objects when a delete/close/merge
-  command succeeds on installations reporting the `auto-close-capture`
-  capability (`X101`–`X305` plus user-defined `UX001`–`UX999`, enabled by
-  default under `[close]` even when `[guard]` is off, recording out-of-band
-  bypasses on `keep`/`blocked`/`cleaning`/`quarantined`; without
-  `auto-close-capture`, external deletions leave stale records), optionally
-  warn or block raw deletes targeting tracked or denied items (`G101`–`G306`
-  plus user-defined `UG001`–`UG999`, configurable per rule or disabled globally
-  with `[guard] enabled = false`), and keep session/subagent lineage and
-  post-compaction reminders alive. Hooks never delete anything and skip dynamic,
-  cloud, or harness-unobservable artifacts.
+  Antigravity, Borg One (`borg1`), Pi, and DeepSeek Harness (`dsh`))
+  auto-capture supported creations as `needs_validation` (`C101`–`C401` plus
+  user-defined `UC001`–`UC999`), non-blockingly auto-close already-tracked
+  objects when a delete/close/merge command succeeds on installations reporting
+  the `auto-close-capture` capability (`X101`–`X305` plus user-defined
+  `UX001`–`UX999`, enabled by default under `[close]` even when `[guard]` is
+  off, recording out-of-band bypasses on `keep`/`blocked`/`cleaning`/
+  `quarantined`; without `auto-close-capture`, external deletions leave stale
+  records), optionally warn or block raw deletes targeting tracked or denied
+  items (`G101`–`G306` plus user-defined `UG001`–`UG999`, configurable per rule
+  or disabled globally with `[guard] enabled = false`), and keep
+  session/subagent lineage and post-compaction reminders alive. Hooks never
+  delete anything and skip dynamic, cloud, or harness-unobservable artifacts.
 - **What this skill does (judgment and safe cleanup):** Registers what hooks
   miss, validates hook-captured objects, manages blockers and `[clean] policy`,
   runs `--dry-run` checks and reversible clean/restore, adopts orphans safely,
