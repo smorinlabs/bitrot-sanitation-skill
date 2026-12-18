@@ -45,16 +45,17 @@ session, and again after a command the hooks should have registered.
    should list `<path>` registered by a hook. Missing means the tool hook is
    not running.
 3. **Diagnose.** Run `brot doctor`. Its `hooks` section shows, per harness
-   (`claude-code`, `codex`, `muse`, `opencode`, `antigravity`, `borg1`), whether
-   a brot hook is declared, its consent or enablement state, the last event
-   seen, and errors in the last 24 hours. Its `attribution` section summarizes
-   explicit registrations **machine-wide over the last 7 days**, so it can
-   report `working` from an earlier registration even if the current shell lost
-   its session variable (such as `ANTIGRAVITY_CONVERSATION_ID` on Antigravity
-   or `BORG1_SESSION_ID` on Borg One). When no session resolves in the current
-   shell, `brot object list` returns machine-wide objects instead of only this
-   session's—so before relying on `brot object list` for an end report, verify
-   live attribution in the current shell with a disposable `custom` probe
+   (`claude-code`, `codex`, `muse`, `opencode`, `antigravity`, `borg1`, `pi`),
+   whether a brot hook is declared, its consent or enablement state, the last
+   event seen, and errors in the last 24 hours. Its `attribution` section
+   summarizes explicit registrations **machine-wide over the last 7 days**, so
+   it can report `working` from an earlier registration even if the current
+   shell lost its session variable (such as `ANTIGRAVITY_CONVERSATION_ID` on
+   Antigravity, `BORG1_SESSION_ID` on Borg One, or `PI_SESSION_ID` on Pi). When
+   no session resolves in the current shell, `brot object list` returns
+   machine-wide objects instead of only this session's—so before relying on
+   `brot object list` for an end report, verify live attribution in the current
+   shell with a disposable `custom` probe
    (`probe_name=$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s-%s' "$(date +%s)" "$$") && probe_id=$(brot object register -o name --type custom --subtype setup-check "$probe_name") && brot object view "$probe_id" && brot object mark-cleaned "$probe_id" && brot session list`,
    matching the `agent` registration's session ID against `brot session list`;
    see `docs/installation.md` Check 2). If `brot doctor` reports the

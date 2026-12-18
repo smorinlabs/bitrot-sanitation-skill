@@ -398,7 +398,8 @@ def test_versions():
     before = len(failures)
     meta = re.search(r'^version = "([^"]+)"', (PLUGIN / "plugin.meta.toml").read_text(), re.M).group(1)
     for f in (MUSE, PLUGIN / ".claude-plugin" / "plugin.json",
-              PLUGIN / ".codex-plugin" / "plugin.json", AGY_MANIFEST, OPENCODE_PKG):
+              PLUGIN / ".codex-plugin" / "plugin.json", AGY_MANIFEST,
+              OPENCODE_PKG, PLUGIN / "package.json"):
         v = json.loads(f.read_text()).get("version")
         if v != meta:
             fail(f"{f.relative_to(ROOT)}: version {v}, plugin.meta.toml has {meta}")

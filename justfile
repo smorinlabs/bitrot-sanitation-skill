@@ -10,6 +10,7 @@ gen-check:
 test:
     python3 -I tests/hooks.py
     node --test tests/opencode.test.mjs
+    node --test tests/pi.test.mjs
 
 all: gen-check test
 
