@@ -1,0 +1,13 @@
+{
+  "name": "brot-opencode",
+  "version": "0.3.0",
+  "description": "brot plugin for OpenCode (V2 server plugin)",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./brot.js"
+  },
+  "files": [
+    "brot.js"
+  ]
+}
