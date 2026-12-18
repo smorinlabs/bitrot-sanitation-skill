@@ -2,7 +2,7 @@
 
 **Teach your coding agent to track what it creates and clean up safely with [`brot`](https://github.com/smorinlabs/bitrot-sanitation).**
 
-5 harnesses (**Claude Code** · **Codex** · **Muse** · **OpenCode** · **Antigravity**) · Thin hooks + disciplined Agent Skill · Install as **Hooks + Skill**, **Hooks only**, or **Skill only**
+6 harnesses (**Claude Code** · **Codex** · **Muse** · **OpenCode** · **Antigravity** · **Borg One**) · Thin hooks + disciplined Agent Skill · Install as **Hooks + Skill**, **Hooks only**, or **Skill only**
 
 [Why](#why-this-layer) · [Hooks vs. Skill](#hooks-vs-skill) · [Agent Session](#see-it-in-an-agent-session) · [The Skill](#what-the-skill-teaches-your-agent) · [Harnesses](#supported-harnesses) · [Install Modes](#choose-how-to-install) · [Install](#installation) · [Verify](#3-verify) · [Docs](#documentation)
 
@@ -12,7 +12,7 @@
 
 [`brot`](https://github.com/smorinlabs/bitrot-sanitation) provides the per-machine SQLite cleanup registry, blockers, and safe-delete CLI—but a CLI on your `PATH` doesn't stop a coding agent from forgetting a worktree after `/compact`, skipping scratch files and cloud resources, or running raw `rm -rf`, `git worktree remove`, `git push --delete`, and `git branch -D`.
 
-This repository is the **agent-facing layer** for `brot`. It connects Claude Code, Codex, Muse, OpenCode, and Antigravity to `brot` through two complementary pieces with distinct jobs:
+This repository is the **agent-facing layer** for `brot`. It connects Claude Code, Codex, Muse, OpenCode, Antigravity, and Borg One to `brot` through two complementary pieces with distinct jobs:
 
 - **Hooks** (`brot hook <harness> <event>`, plus the OpenCode V2 event-mapping module) are the **deterministic, zero-token safety net**. They run automatically in the background to capture supported creations, maintain session/subagent lineage and post-compaction reminders, and run the optional linter-configurable pre-tool raw-delete guard.
 - **The `brot` Agent Skill** ([`plugins/brot/skills/brot/SKILL.md`](plugins/brot/skills/brot/SKILL.md)) is the **judgment and workflow layer**. It teaches the agent how to fill every blind spot hooks cannot see, validate hook registrations, manage blockers, follow your cleanup policy and safety boundaries, restore soft-deleted items, adopt orphans safely, and write end-of-session reports.
@@ -32,8 +32,8 @@ This repository is the **agent-facing layer** for `brot`. It connects Claude Cod
 | **Scratch dirs, cloud resources, dynamic scripts, unhooked edits** | Not observable (or passive `C401` cloud hint only) | Registers explicitly with notes, blockers, and print-only cloud delete commands |
 | **Preventing raw deletes** | Opt-in `[guard]` pre-tool check (`off` by default; `warn`/`block` per rule across `G101`–`G306`; turn off all guards with `[guard] enabled = false`; fail-open) | Enforces the iron law (*never raw-delete tracked objects; register unregistered items first*) even when `[guard]` is off |
 | **Cleanup consent & risk handling** | None (hooks never delete anything) | Inspects effective `[clean] policy` and `brot object clean <id> --dry-run` before cleanup; honors confirmation rules, hard stops, `ignored, deleted` warnings, and `--force-agent` limits |
-| **Reminders & session lineage** | Records session/subagent links; injects cleared/open agent blockers on `session-start` and bounded objects + blockers on `post-compact` *(except Antigravity)* | Manages checked & agent blockers, adopts dead-session orphans explicitly, hands off `brot session link`, and writes the end-of-session report |
-| **Missing `brot` / inactive hooks** | Fail open without blocking tool calls *(Claude Code/Codex exit `0`; Antigravity prints `{}`; OpenCode catches spawn errors; Muse fails non-blockingly)* | If `brot` is missing: gives install instructions and **stops registering**. If `brot` works but hooks aren't firing: diagnoses via `brot doctor`, reports once per session, and continues registering manually |
+| **Reminders & session lineage** | Records session/subagent links; injects cleared/open agent blockers on `session-start` and bounded objects + blockers on `post-compact` *(except Antigravity; Borg One re-injects via `SessionStart` with `source: "compact"`)* | Manages checked & agent blockers, adopts dead-session orphans explicitly, hands off `brot session link`, and writes the end-of-session report |
+| **Missing `brot` / inactive hooks** | Fail open without blocking tool calls *(Claude Code/Codex/Borg One exit `0`; Antigravity prints `{}`; OpenCode catches spawn errors; Muse fails non-blockingly)* | If `brot` is missing: gives install instructions and **stops registering**. If `brot` works but hooks aren't firing: diagnoses via `brot doctor`, reports once per session, and continues registering manually |
 
 ---
 
@@ -43,8 +43,8 @@ This repository is the **agent-facing layer** for `brot`. It connects Claude Cod
 
 Every deterministic hook rule lives in `brot`'s central rule registry (`38` built-in rules plus user-defined `[[recognize.custom-rules]]` `UC001`–`UC999` and `[[guard.custom-rules]]` `UG001`–`UG999` in your user/system `brot_config.toml`) with both a Ruff-style fixed code (`C101`–`C401` capture, `G101`–`G306` guard, `P101`–`P107` parse) and a descriptive name. On **`brot 0.10+`** (when `brot --version -o json` reports `"rule-registry"` / `"custom-rules"`), run `brot rule list`, `brot rule list --source custom`, `brot rule view G104`, or `brot rule explain "<cmd>"` anytime to inspect exact matching criteria and effective states *(on `brot 0.9.x`, inspect settings via `brot config view --show-origin`)*.
 
-- **Best-effort auto-capture (`C101`–`C401`, `[recognize.rules]`):** Default-on capture records `git worktree add` (`C101`/`C102`), Claude Code `EnterWorktree` (`C108`), `git branch` / `git checkout -b` / `git switch -c` (`C103`–`C105`), `gh pr create` (`C201`), REST `gh api .../pulls` (`C202`), Codex GitHub MCP PRs (`C203`), and new files outside a git repo (`C301`, Claude Code `Write`, Codex `apply_patch`, OpenCode pre-stat, and Antigravity `write_file`/`write_to_file`, subject to exclusions) as `needs_validation`. Opt-in rules also cover `git push` remote branches (`C106`), out-of-repo `git`/`gh repo` clones (`C107`), and shell file redirects/`mktemp` (`C302`), while `[recognize.parse]` (`P101`–`P107`) normalizes absolute binary paths, `sh -c`/`bash -lc` wrappers, multiline `gh` `hint:` blocks/upgrade banners/filter pipes, `set -e` & sequential `cd` chains, static `NAME=val` assignments, and transparent wrappers (`env`/`command`/`sudo`/subshells). Disable all auto-capture with `[recognize] enabled = false`.
-- **Reminders across sessions & compaction:** `session-start` reminds the agent of newly cleared blockers and still-open agent blockers (when any exist), and on Claude Code `SessionStart(compact)` plus `post-compact` (Codex, Muse, OpenCode) re-injects a bounded summary of tracked objects, newly cleared blockers, and all open blockers from stored rows.
+- **Best-effort auto-capture (`C101`–`C401`, `[recognize.rules]`):** Default-on capture records `git worktree add` (`C101`/`C102`), Claude Code `EnterWorktree` (`C108`), `git branch` / `git checkout -b` / `git switch -c` (`C103`–`C105`), `gh pr create` (`C201`), REST `gh api .../pulls` (`C202`), Codex GitHub MCP PRs (`C203`), and new files outside a git repo (`C301`, Claude Code `Write`, Borg One `Write` when `file_created` is `true`, Codex `apply_patch`, OpenCode pre-stat, and Antigravity `write_file`/`write_to_file`, subject to exclusions) as `needs_validation`. Opt-in rules also cover `git push` remote branches (`C106`), out-of-repo `git`/`gh repo` clones (`C107`), and shell file redirects/`mktemp` (`C302`), while `[recognize.parse]` (`P101`–`P107`) normalizes absolute binary paths, `sh -c`/`bash -lc` wrappers, multiline `gh` `hint:` blocks/upgrade banners/filter pipes, `set -e` & sequential `cd` chains, static `NAME=val` assignments, and transparent wrappers (`env`/`command`/`sudo`/subshells). Disable all auto-capture with `[recognize] enabled = false`.
+- **Reminders across sessions & compaction:** `session-start` reminds the agent of newly cleared blockers and still-open agent blockers (when any exist), and on Claude Code `SessionStart(compact)`, Borg One `SessionStart(compact)`, and `post-compact` (Codex, Muse, OpenCode) re-injects a bounded summary of tracked objects, newly cleared blockers, and all open blockers from stored rows.
 - **Opt-in raw-delete guard (`G101`–`G306`, `[guard.rules]`):** When `[guard] mode` is `warn` or `block` (default `off`) with a valid config and initialized database, `pre-tool` warns or blocks recognized raw deletes (`rm`/`rmdir`/`unlink` `G301`, `trash`/`mv … ~/.Trash` `G302`, `find … -delete`/`-exec rm` `G303`, inline Python/Node deletes `G305`, Codex `apply_patch` deletes `G306`, `git worktree remove` `G101`, `git worktree prune` `G102`, Claude `ExitWorktree` `G106`, `git branch -d/-D` `G103`, `git update-ref -d` `G105`, `git push --delete` `G104`, `gh pr close` `G201`, opt-in `gh pr merge --delete-branch` `G202`, `gh api` ref-delete & PR-close `G203`/`G204`, Codex MCP PR close `G205`, and `[deny]` paths `G304`). Configure any rule individually by code or name (`block` / `warn` / `ignore`), or turn off **all** guards in one line with `[guard] enabled = false`. *(On OpenCode, `deny` blocks immediately while `warn` queues a warning for the next context callback.)*
 
 ### What you ask your agent (with the `brot` skill)
@@ -99,6 +99,7 @@ For CLI flags, full `brot_config.toml` configuration (`[clean] policy`, `[delete
 | **Muse** | `plugins/brot/.muse-plugin/plugin.json` (native hooks + skill) | 8 events (`bash` and `shell` tool surfaces; `pre-tool` runs on every tool call; direct binary argv, non-blocking failure if `brot` is absent); file writes require explicit registration | `muse plugins approve brot` |
 | **OpenCode** | `plugins/brot/opencode/{package.json,brot.js}` + skill | V2 server plugin package (OpenCode 2.3.0+, audited on `v2.5.1`; event-mapping exception per `HC-06`); installs via `opencode plugin add` or `~/.config/opencode/plugins/` symlink; handles `pre-tool` (`deny` blocks via `throw`, `warn` queues for next context), `write` pre-stat (`C301`), `post-compact`, subagents, live fork parent resolution (`ctx.session.get`), per-session `directory` tracking, `PLUGIN_ROOT` version discovery, workspace-scoped `/clear` linkage, and `location-shutdown` | None (loads as code; disable via `"-brot"` in `opencode.json[c]`) |
 | **Antigravity** | `plugins/brot/hooks.json` (from `hooks/antigravity-hooks.json`), `.antigravity-plugin/plugin.json`, `.agents/plugins.json`, + skill | 4 events (`SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`); requires **Antigravity `>= 1.5.32`** for `v0.2.0+` `PreToolUse` (older `<= 1.5.24` processes treat `{}` as deny); no `SessionEnd`, `PostCompact`, or subagent hooks; PRs created via `gh pr create` must be registered manually; emits `{}` when `brot` is absent | None (runs when enabled; `agy plugin enable brot` if disabled) |
+| **Borg One (`borg1`)** | `plugins/brot/hooks/borg1-hooks.toml` + skill | 4 events (`SessionStart` covering `startup`/`resume`/`fork`/`clear`/`compact` + subagents, `SessionEnd` with `matcher = "*"` for `subagent_complete`, `PreToolUse` on `Bash\|Monitor`, `PostToolUse` on `Bash\|Write` with `tool_ok`, `tool_stdout`, `file_created`); all `format = "claude"`; requires a `brot` build with native `borg1` support (post-`0.10.0`) | None for `~/.borg1/config.toml` (user hooks); repo trust (`borg1 trust allow` / `/trust on`) for `<repo>/.borg1/config.toml` |
 
 ---
 
@@ -108,7 +109,7 @@ You always install the **`brot` CLI** first, then pick your integration mode (le
 
 | Mode | What you get | Best when… |
 |---|---|---|
-| **[Mode A: Hooks + Skill *(Recommended)*](#mode-a-hooks-and-skill-recommended)** | Full plugin: best-effort auto-capture, session/subagent lineage, reminders, opt-in `[guard]`, *plus* the `brot` skill's judgment and wrap-up workflows. | You use Claude Code, Codex, Muse, OpenCode, or Antigravity and want the complete workflow. |
+| **[Mode A: Hooks + Skill *(Recommended)*](#mode-a-hooks-and-skill-recommended)** | Full plugin: best-effort auto-capture, session/subagent lineage, reminders, opt-in `[guard]`, *plus* the `brot` skill's judgment and wrap-up workflows. | You use Claude Code, Codex, Muse, OpenCode, Antigravity, or Borg One and want the complete workflow. |
 | **[Mode B: Hooks only (no skill)](#mode-b-hooks-only-no-skill)** | Passive auto-tracking, session/subagent lineage, reminders, and opt-in `[guard]` without adding the skill to agent context. | You prefer driving validation and cleanup yourself from the `brot` CLI. |
 | **[Mode C: Skill only (no hooks)](#mode-c-skill-only-no-hooks)** | Full agent skill workflows (explicit registration, blockers, policy-compliant `--dry-run` cleanup, restore, orphan adoption, end reports) with zero hooks running. | Hooks are disabled/restricted, you want zero hook approval steps, or you use another Agent Skills client. |
 
@@ -177,12 +178,31 @@ agy plugin install "$CLONE_DIR/plugins/brot"
 
 *(Plugin `v0.2.0+` adds a `PreToolUse` hook on `run_command` whose pass-through and missing-`brot` fallback emit `{}`. Antigravity `>= 1.5.32` treats an omitted `decision` as allow on pass-through, whereas older `<= 1.5.24` processes treat `{}` as deny and block every `run_command`; upgrade and restart any long-lived session into Antigravity `1.5.32+`.)*
 
+**Borg One (`borg1`)** *(requires a `brot` build with native `borg1` harness support, post-`0.10.0`; if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's absolute path)*:
+
+```sh
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+mkdir -p ~/.agents/skills ~/.borg1
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
+# Or symlink into ~/.borg1/skills/brot (Borg One's highest-precedence user skills dir).
+```
+
+Then merge the `[[hooks.*]]` tables from [`plugins/brot/hooks/borg1-hooks.toml`](plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded—or into `<repo>/.borg1/config.toml` for a trusted repository):
+
+```sh
+cat "$CLONE_DIR/plugins/brot/hooks/borg1-hooks.toml" >> ~/.borg1/config.toml
+```
+
+*(If `~/.borg1/config.toml` already contains `brot-*` hook tables, replace them rather than appending duplicates so hook `name`s stay unique.)*
+
 #### Mode B: Hooks Only (No Skill)
 
 Wire only the hook definitions from `plugins/brot/` into your harness, skipping `skills/brot`:
 
 - **OpenCode:** run `opencode plugin add 'github:smorinlabs/bitrot-sanitation-skill#main::path:plugins/brot/opencode'` (or symlink [`plugins/brot/opencode`](plugins/brot/opencode) into `~/.config/opencode/plugins/brot`).
 - **Claude Code / Codex / Antigravity:** merge [`plugins/brot/hooks/hooks.json`](plugins/brot/hooks/hooks.json), [`plugins/brot/hooks/codex-hooks.json`](plugins/brot/hooks/codex-hooks.json), or [`plugins/brot/hooks.json`](plugins/brot/hooks.json) into your harness's hooks config *(Antigravity `v0.2.0+` hooks require Antigravity `>= 1.5.32`)*.
+- **Borg One (`borg1`):** merge [`plugins/brot/hooks/borg1-hooks.toml`](plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded) or `<repo>/.borg1/config.toml` (project hooks, requires repo trust via `borg1 trust allow`).
 - **Muse:** install a local plugin containing only `capabilities.hooks` from [`plugins/brot/.muse-plugin/plugin.json`](plugins/brot/.muse-plugin/plugin.json), then run `muse plugins approve brot`.
 
 See **[`docs/installation.md#mode-b-hooks-only-no-skill`](docs/installation.md#mode-b-hooks-only-no-skill)** for exact paths, maintenance steps, and `needs_validation` handling.
@@ -199,9 +219,15 @@ git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 Then symlink into the skills directory your harness reads:
 
 ```sh
-# Shared Agent Skills dir (Antigravity, Codex, Muse, OpenCode v2.5.1+, and tools reading ~/.agents/skills)
+# Shared Agent Skills dir (Antigravity, Borg One, Codex, Muse, OpenCode v2.5.1+, and tools reading ~/.agents/skills)
 mkdir -p ~/.agents/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
+```
+
+```sh
+# Borg One (optional user-native skills dir, takes precedence over ~/.agents/skills)
+mkdir -p ~/.borg1/skills
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.borg1/skills/brot
 ```
 
 ```sh
@@ -216,15 +242,15 @@ mkdir -p ~/.config/opencode/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
-*(For Agent Skills clients outside the 5 recognized harnesses, set a stable `BROT_SESSION=other:<session-id>` so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
+*(For Agent Skills clients outside the 6 recognized harnesses, set a stable `BROT_SESSION=other:<session-id>` so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
 
 ### 3. Verify
 
 Run three independent checks—`brot doctor` alone cannot prove the *current* agent shell's session ID or that the skill loaded:
 
 1. **Database & hooks (Modes A and B):** start a new session in your harness, then run `brot doctor` from a terminal to confirm the DB is healthy and your harness shows as declared with fresh events. *(Note: `brot doctor`'s `attribution` summary is machine-wide over 7 days and can report `working` from an earlier run.)*
-2. **Current agent shell attribution (Modes A, B, and C):** run the disposable `custom`-object probe in **[`docs/installation.md#2-check-current-agent-shell-attribution-modes-a-b-and-c`](docs/installation.md#2-check-current-agent-shell-attribution-modes-a-b-and-c)** inside your agent's shell and confirm the session matches `brot session list` before relying on session-scoped `brot object list`.
-3. **Skill discovery (Modes A and C):** confirm your harness lists the `brot` skill (e.g., `agy plugin list`, `muse skills list`, or `/skills`) and ask the agent *"Check `brot` status for this session."*
+2. **Current agent shell attribution (Modes A, B, and C):** run the disposable `custom`-object probe in **[`docs/installation.md#2-check-current-agent-shell-attribution-modes-a-b-and-c`](docs/installation.md#2-check-current-agent-shell-attribution-modes-a-b-and-c)** inside your agent's shell and confirm the session matches `brot session list` (e.g., via `BORG1_SESSION_ID` in Borg One) before relying on session-scoped `brot object list`.
+3. **Skill discovery (Modes A and C):** confirm your harness lists the `brot` skill (e.g., `agy plugin list`, `borg1 skills list`, `muse skills list`, or `/skills`) and ask the agent *"Check `brot` status for this session."*
 
 ### Full-Plugin (Mode A) Upgrades, Re-Trust & Uninstall
 
@@ -237,6 +263,7 @@ Upgrading the **`brot` CLI binary alone** requires **zero** hook re-approval on 
 | **Muse** | `muse plugins remove brot` | `muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot` |
 | **OpenCode** | `opencode plugin remove brot-opencode` (or remove `~/.config/opencode/plugins/brot` symlink) and remove `~/.config/opencode/skills/brot` | `opencode plugin update brot-opencode` and `git -C "$CLONE_DIR" pull` |
 | **Antigravity** | `agy plugin uninstall brot` | `git -C "$CLONE_DIR" pull && agy plugin install "$CLONE_DIR/plugins/brot"` *(requires Antigravity `>= 1.5.32`; restart older `<= 1.5.24` sessions)* |
+| **Borg One (`borg1`)** | Remove the `brot-*` `[[hooks.*]]` tables from `~/.borg1/config.toml` and remove the `~/.agents/skills/brot` (or `~/.borg1/skills/brot`) symlink | `git -C "$CLONE_DIR" pull` (re-merge `plugins/brot/hooks/borg1-hooks.toml` only if release notes flag a hook change) |
 
 For **Mode B (Hooks only)** and **Mode C (Skill only)** upgrade/uninstall steps—and full Codex/Muse hash-invalidation notes—see **[`docs/installation.md`](docs/installation.md)**. *(Do not use the Mode A Muse marketplace command on a Mode B local hooks-only bundle unless you intend to switch to Hooks + Skill.)*
 
@@ -258,7 +285,7 @@ For **Mode B (Hooks only)** and **Mode C (Skill only)** upgrade/uninstall steps�
 ```sh
 just gen        # regenerate Claude Code, Codex, and Antigravity manifests (harness-kit)
 just gen-check  # fail if any generated manifest is stale
-just test       # hook text, Antigravity structure, missing-brot guard, versions, OpenCode module
+just test       # hook text, Antigravity & Borg One structure, missing-brot guard, versions, OpenCode module
 BROT_FIXTURES=<brot-checkout>/tests/fixtures/hooks just test   # also replay captured payloads
 agy plugin validate ./plugins/brot   # 0 errors (warns only on Claude's hooks/hooks.json)
 ```
