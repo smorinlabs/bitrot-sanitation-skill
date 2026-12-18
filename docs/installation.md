@@ -108,7 +108,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 
 ### Antigravity
 
-Install the plugin from a local checkout (if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's path; this repository also ships [`.agents/plugins.json`](../.agents/plugins.json), so Antigravity discovers `plugins/brot` automatically when this repo is opened as a workspace):
+Requires **Antigravity `>= 1.5.32`** for plugin `v0.2.0+` hooks: `PreToolUse` emits `{}` on pass-through and when `brot` is missing, which Antigravity `1.5.32+` treats as allow while older `<= 1.5.24` processes treat `{}` as deny on every `run_command` (restart any long-lived session into `1.5.32+`). Install the plugin from a local checkout (if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's path; this repository also ships [`.agents/plugins.json`](../.agents/plugins.json), so Antigravity discovers `plugins/brot` automatically when this repo is opened as a workspace):
 
 ```sh
 CLONE_DIR="$PWD/bitrot-sanitation-skill"
@@ -117,7 +117,7 @@ agy plugin install "$CLONE_DIR/plugins/brot"
 ```
 
 - **Consent / Enablement:** enabled plugin hooks run on install without a separate per-hook trust step. Run `agy plugin list` (or `/hooks` inside Antigravity CLI) to confirm the plugin is enabled and its hooks loaded; if disabled, run `agy plugin enable brot`.
-- **Upgrade (Mode A):** pull the updated checkout and reinstall:
+- **Upgrade (Mode A):** ensure Antigravity is `>= 1.5.32` (restart any long-lived `<= 1.5.24` session so `v0.2.0+`'s `PreToolUse` pass-through `{}` is not denied), then pull the updated checkout and reinstall:
   ```sh
   git -C "$CLONE_DIR" pull
   agy plugin install "$CLONE_DIR/plugins/brot"
@@ -151,7 +151,7 @@ Wire only the hook definitions for your harness:
   ln -s "$CLONE_DIR/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
   ```
   - *Upgrade / Uninstall:* `git -C "$CLONE_DIR" pull` to upgrade; remove `~/.config/opencode/plugins/brot.js` to uninstall.
-- **Antigravity:** merge the `"brot"` hook group from [`plugins/brot/hooks.json`](../plugins/brot/hooks.json) into `~/.gemini/config/hooks.json` (global) or `<repo>/.agents/hooks.json` (workspace).
+- **Antigravity:** requires Antigravity `>= 1.5.32` for `v0.2.0+`'s `PreToolUse` hook (older `<= 1.5.24` processes treat `{}` as deny; restart into `1.5.32+`). Merge the `"brot"` hook group from [`plugins/brot/hooks.json`](../plugins/brot/hooks.json) into `~/.gemini/config/hooks.json` (global) or `<repo>/.agents/hooks.json` (workspace).
   - *Upgrade / Uninstall:* re-merge updated hook JSON if hooks change; remove the `"brot"` group from `hooks.json` to uninstall.
 - **Muse:** Muse loads verified hooks from native plugin manifests. Create a local plugin directory containing `.muse-plugin/plugin.json` with `capabilities.hooks` copied from [`plugins/brot/.muse-plugin/plugin.json`](../plugins/brot/.muse-plugin/plugin.json) (omitting `capabilities.skills`), then install and approve it:
   ```sh
