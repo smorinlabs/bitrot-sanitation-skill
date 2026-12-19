@@ -1167,3 +1167,433 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
     Object.assign(process.env, savedEnv);
   }
 });
+
+test("M3/L2/NEW-M1/NEW-M2: write pre-stat absolute dir precedence, cross-dir disposal, UTF-8 mid-char cap, and eviction", async () => {
+  const fsMod = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const p = await freshPlugin("m3-l2-hardening");
+  const tmp = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "brot-oc-m3-"));
+  const dirA = pathMod.join(tmp, "a");
+  const dirB = pathMod.join(tmp, "b");
+  fsMod.mkdirSync(dirA);
+  fsMod.mkdirSync(dirB);
+  // Target exists ONLY in dirB, NOT in dirA (ctx.location.directory).
+  fsMod.writeFileSync(pathMod.join(dirB, "existing.txt"), "hi\n");
+
+  const savedPostCompact = postCompactStdout;
+  try {
+    calls.length = 0;
+    // NEW-L2: Prefix 1 ASCII byte before 4-byte emojis so 8192 cuts mid-character (1 + 2047*4 = 8189).
+    const bigEmoji = "a" + "😀".repeat(3000);
+    postCompactStdout = JSON.stringify({ context: bigEmoji }) + "\n";
+
+    // Event stream includes a circular payload event, compaction for utf8-ses,
+    // seeded context for evict-ses BEFORE session.deleted, and clearedFrom eviction.
+    const circular = { type: "session.execution.succeeded", data: { sessionID: "c-bad" } };
+    circular.self = circular;
+    const ctx = fakeCtx(
+      [
+        circular,
+        { type: "session.compaction.ended", data: { sessionID: "utf8-ses" } },
+        { type: "session.compaction.ended", data: { sessionID: "evict-ses" } },
+        { type: "session.deleted", data: { sessionID: "evict-ses" } },
+        { type: "session.created", data: { sessionID: "clear-old", directory: dirA } },
+        { type: "session.compaction.ended", data: { sessionID: "clear-old" } },
+        { type: "session.created", data: { sessionID: "clear-new", directory: dirA } },
+      ],
+      { directory: dirA },
+    );
+    const dispose = await p.setup(ctx);
+    await tick();
+
+    // Stream survived the circular event and truncated mid-emoji cleanly on UTF-8 boundary.
+    const ctxEvent = { sessionID: "utf8-ses", system: [] };
+    ctx.hooks["session.context"](ctxEvent);
+    assert.equal(ctxEvent.system.length, 1);
+    const injected = ctxEvent.system[0].text;
+    const byteLen = Buffer.byteLength(injected, "utf8");
+    assert.ok(byteLen <= 8192, `pending context exceeded 8192 UTF-8 bytes (${byteLen})`);
+    assert.equal(byteLen, 8189, `expected exact mid-char trim to 8189 bytes, got ${byteLen}`);
+    assert.ok(!injected.includes("\uFFFD"), "UTF-8 truncation must not produce replacement chars");
+
+    // NEW-L2: Seeded evict-ses had its pending context evicted by session.deleted.
+    const evictedCtx = { sessionID: "evict-ses", system: [] };
+    ctx.hooks["session.context"](evictedCtx);
+    assert.equal(evictedCtx.system.length, 0, "session.deleted must evict pending context");
+
+    // L2: Cleared predecessor (clear-old) had its pending context evicted when clear-new replaced it.
+    const clearedOldCtx = { sessionID: "clear-old", system: [] };
+    ctx.hooks["session.context"](clearedOldCtx);
+    assert.equal(clearedOldCtx.system.length, 0, "clearedFrom must evict predecessor pending context");
+
+    // NEW-M1 + M3: Relative e.location.directory is skipped in favor of absolute e.directory (dirB),
+    // matching Rust `crates/core/src/hook/opencode.rs`.
+    calls.length = 0;
+    const writeEv = {
+      sessionID: "dir-ses",
+      callID: "call-1",
+      tool: "write",
+      location: { directory: "relative/not-absolute" },
+      directory: dirB,
+      input: { path: "existing.txt" },
+    };
+    await ctx.hooks["tool.execute.before"](writeEv);
+    await ctx.hooks["tool.execute.after"](writeEv);
+    const toolAfter = calls.find((c) => c.argv[3] === "tool-after");
+    assert.ok(toolAfter, "expected tool-after call");
+    assert.equal(toolAfter.payload.existedBefore, true);
+    assert.equal(toolAfter.payload.directory, dirB);
+
+    // NEW-M2: Cross-directory disposal — plugin initialized in dirA, dir-ses ran in dirB;
+    // calling dispose() must send location-shutdown for dir-ses with directory=dirB and evict it.
+    calls.length = 0;
+    await dispose();
+    const dirBShutdown = calls.find(
+      (c) =>
+        c.argv[3] === "location-shutdown" &&
+        c.payload.directory === dirB &&
+        c.payload.sessionID === "dir-ses",
+    );
+    assert.ok(
+      dirBShutdown,
+      `dispose() must flush cross-directory session dir-ses in dirB; got ${JSON.stringify(calls)}`,
+    );
+    // Calling dispose() again emits nothing for dir-ses because state was evicted.
+    calls.length = 0;
+    await dispose();
+    assert.equal(
+      calls.filter((c) => c.payload.sessionID === "dir-ses").length,
+      0,
+      "dispose() must evict flushed cross-directory session state",
+    );
+  } finally {
+    postCompactStdout = savedPostCompact;
+    fsMod.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("NEW-M2/L2: multi-instance disposal isolates ownership, avoids duplicate shutdowns, and drops late in-flight context", async () => {
+  const fsMod = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const p = await freshPlugin("multi-instance-isolation");
+  const tmp = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "brot-oc-multi-"));
+  const dirA = pathMod.join(tmp, "a");
+  const dirB = pathMod.join(tmp, "b");
+  fsMod.mkdirSync(dirA);
+  fsMod.mkdirSync(dirB);
+
+  const savedSpawn = globalThis.Bun.spawn;
+  try {
+    // Instance A initialized in dirA starts sA in dirB; Instance B initialized in dirB starts sB in dirB.
+    const ctxA = fakeCtx([], { directory: dirA });
+    const ctxB = fakeCtx([], { directory: dirB });
+    const disposeA = await p.setup(ctxA);
+    const disposeB = await p.setup(ctxB);
+
+    await ctxA.hooks["tool.execute.after"]({
+      sessionID: "sA",
+      tool: "shell",
+      directory: dirB,
+      input: { command: "echo a" },
+    });
+    await ctxB.hooks["tool.execute.after"]({
+      sessionID: "sB",
+      tool: "shell",
+      directory: dirB,
+      input: { command: "echo b" },
+    });
+
+    // Disposing Instance B must shut down ONLY sB, leaving Instance A's sA active.
+    calls.length = 0;
+    await disposeB();
+    const bShutdowns = calls.filter((c) => c.argv[3] === "location-shutdown");
+    assert.deepEqual(
+      bShutdowns.map((c) => c.payload.sessionID),
+      ["sB"],
+      `disposeB must only shut down sB, got ${JSON.stringify(bShutdowns)}`,
+    );
+
+    // NEW-M2: With Instance A owning the sole live root `sA` in `dirB`, an
+    // independent Instance B2 receiving `session.created` (`sB2`) in `dirB`
+    // must NOT infer `clearedFrom: "sA"` or evict Instance A's root.
+    calls.length = 0;
+    const ctxB2 = fakeCtx(
+      [{ type: "session.created", data: { sessionID: "sB2", directory: dirB } }],
+      { directory: dirB },
+    );
+    const disposeB2 = await p.setup(ctxB2);
+    await tick();
+    const sB2Start = calls.find(
+      (c) =>
+        c.argv[3] === "session-created" &&
+        (c.payload.sessionID === "sB2" || c.payload.data?.sessionID === "sB2"),
+    );
+    assert.ok(sB2Start, `expected session-created for sB2, got ${JSON.stringify(calls)}`);
+    assert.equal(
+      sB2Start.payload.clearedFrom,
+      undefined,
+      `independent instance B2 must not infer clearedFrom Instance A's sA: ${JSON.stringify(sB2Start.payload)}`,
+    );
+
+    // Disposing Instance A must still shut down ONLY sA (proving B2 did not evict sA).
+    calls.length = 0;
+    await disposeA();
+    const aShutdowns = calls.filter((c) => c.argv[3] === "location-shutdown");
+    assert.deepEqual(
+      aShutdowns.map((c) => c.payload.sessionID),
+      ["sA"],
+      `disposeA must only shut down sA, got ${JSON.stringify(aShutdowns)}`,
+    );
+    await disposeB2();
+
+    // L2: An in-flight async post-compact resolving AFTER dispose() must NOT re-queue pendingContext.
+    let releaseSlow;
+    const slowGate = new Promise((r) => {
+      releaseSlow = r;
+    });
+    globalThis.Bun.spawn = (argv, opts) => {
+      if (argv[3] === "post-compact") {
+        return {
+          stdin: { write() {}, end() {} },
+          stdout: new ReadableStream({
+            async start(controller) {
+              await slowGate;
+              controller.enqueue(new TextEncoder().encode('{"context":"late ghost context"}\n'));
+              controller.close();
+            },
+          }),
+          exited: slowGate.then(() => 0),
+        };
+      }
+      return savedSpawn(argv, opts);
+    };
+
+    const ctxC = fakeCtx(
+      [{ type: "session.compaction.ended", data: { sessionID: "late-ses" } }],
+      { directory: dirA },
+    );
+    const disposeC = await p.setup(ctxC);
+    await tick();
+    // Dispose BEFORE slow post-compact finishes, then let it resolve.
+    await disposeC();
+    releaseSlow();
+    await tick();
+    const lateCtx = { sessionID: "late-ses", system: [] };
+    ctxC.hooks["session.context"](lateCtx);
+    assert.equal(
+      lateCtx.system.length,
+      0,
+      "in-flight async reply after dispose() must not re-populate pendingContext",
+    );
+
+    // L2: Disposing an instance mid-`resolveForkInfo` must release its `startedRoots`
+    // reservation so a subsequent instance can start that session, and the late
+    // settling fork promise must not wipe out the new instance's live reservation.
+    let releaseFork;
+    const forkGate = new Promise((r) => {
+      releaseFork = r;
+    });
+    const ctxD = fakeCtx([], {
+      directory: dirA,
+      sessionGet: async () => {
+        await forkGate;
+        return { parentID: "orig-parent", directory: dirA };
+      },
+    });
+    const disposeD = await p.setup(ctxD);
+    calls.length = 0;
+    const forkPromise = ctxD.hooks["session.fork"]({ sessionID: "fork-mid", directory: dirA });
+    await disposeD();
+
+    const ctxE = fakeCtx([], { directory: dirA });
+    const disposeE = await p.setup(ctxE);
+    await ctxE.hooks["tool.execute.after"]({
+      sessionID: "fork-mid",
+      tool: "shell",
+      directory: dirA,
+      input: { command: "echo after-dispose" },
+    });
+    assert.ok(
+      calls.some(
+        (c) =>
+          c.argv[3] === "session-created" &&
+          (c.payload.sessionID === "fork-mid" || c.payload.data?.sessionID === "fork-mid"),
+      ),
+      "subsequent instance E must be able to start fork-mid after disposeD released pendingForks",
+    );
+
+    // Let Instance D's stale resolveForkInfo settle AFTER Instance E started fork-mid;
+    // it must emit no session-forked and must not corrupt Instance E's reservation or ownership.
+    releaseFork();
+    await forkPromise;
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-forked" && c.payload.sessionID === "fork-mid").length,
+      0,
+      "disposed instance D must not emit session-forked after late resolveForkInfo",
+    );
+    // A subsequent tool event on Instance E must NOT emit a duplicate session-created.
+    calls.length = 0;
+    await ctxE.hooks["tool.execute.after"]({
+      sessionID: "fork-mid",
+      tool: "shell",
+      directory: dirA,
+      input: { command: "echo second-tool-e" },
+    });
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-created").length,
+      0,
+      "late fork settlement on disposed D must not clear E's startedRoots reservation",
+    );
+    calls.length = 0;
+    await disposeE();
+    assert.deepEqual(
+      calls.filter((c) => c.argv[3] === "location-shutdown").map((c) => c.payload.sessionID),
+      ["fork-mid"],
+      "Instance E must still cleanly own and shut down fork-mid",
+    );
+
+    // Reverse ordering (L2): Instance F begins resolving a fork for `fork-rev`,
+    // Instance G claims `fork-rev` via `session.created` BEFORE F disposes,
+    // then F disposes (and its stale fork resolves). G's `startedRoots` entry
+    // must survive intact so G's next tool event does NOT emit a duplicate `session-created`.
+    let releaseForkRev;
+    const forkRevGate = new Promise((r) => {
+      releaseForkRev = r;
+    });
+    const ctxF = fakeCtx([], {
+      directory: dirA,
+      sessionGet: async () => {
+        await forkRevGate;
+        return { parentID: "orig-rev", directory: dirA };
+      },
+    });
+    const disposeF = await p.setup(ctxF);
+    const forkRevPromise = ctxF.hooks["session.fork"]({ sessionID: "fork-rev", directory: dirA });
+
+    const ctxG = fakeCtx(
+      [{ type: "session.created", data: { sessionID: "fork-rev", directory: dirA } }],
+      { directory: dirA },
+    );
+    const disposeG = await p.setup(ctxG);
+    await tick();
+
+    // F disposes while its fork is still pending and G owns `fork-rev`.
+    await disposeF();
+    releaseForkRev();
+    await forkRevPromise;
+
+    calls.length = 0;
+    await ctxG.hooks["tool.execute.after"]({
+      sessionID: "fork-rev",
+      tool: "shell",
+      directory: dirA,
+      input: { command: "echo after-f-dispose" },
+    });
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-created").length,
+      0,
+      "disposing F must not clear G's startedRoots reservation or trigger a duplicate session-created",
+    );
+    await disposeG();
+
+    // Delayed session.created after established root (L2): Instance H establishes
+    // `delayed-root` via tool.execute.after, then Instance I receives a delayed
+    // root `session.created` for `delayed-root`. Instance I must suppress the
+    // duplicate `session-created` and must NOT steal ownership from Instance H.
+    const ctxH = fakeCtx([], { directory: dirA });
+    const disposeH = await p.setup(ctxH);
+    calls.length = 0;
+    await ctxH.hooks["tool.execute.after"]({
+      sessionID: "delayed-root",
+      tool: "shell",
+      directory: dirA,
+      input: { command: "echo established-h" },
+    });
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-created").length,
+      1,
+      "Instance H should emit session-created once on first tool",
+    );
+
+    calls.length = 0;
+    const ctxI = fakeCtx(
+      [{ type: "session.created", data: { sessionID: "delayed-root", directory: dirA } }],
+      { directory: dirA },
+    );
+    const disposeI = await p.setup(ctxI);
+    await tick();
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-created").length,
+      0,
+      "delayed session.created on Instance I must not emit a duplicate start for established root",
+    );
+    await disposeI();
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "location-shutdown").length,
+      0,
+      "disposing Instance I must not shut down Instance H's established root",
+    );
+    calls.length = 0;
+    await disposeH();
+    assert.deepEqual(
+      calls.filter((c) => c.argv[3] === "location-shutdown").map((c) => c.payload.sessionID),
+      ["delayed-root"],
+      "Instance H must still own and cleanly shut down delayed-root",
+    );
+
+    // Post-disposal queued subscription event (L2): if an event subscription
+    // delivers a `session.created` event AFTER `dispose()` (e.g., an already-buffered
+    // chunk that ignores AbortSignal), the disposed instance must break out without
+    // claiming ownership so a subsequent live instance can start the session normally.
+    let releaseBufferedEv;
+    const bufferedEvGate = new Promise((r) => {
+      releaseBufferedEv = r;
+    });
+    const ctxJ = {
+      hooks: {},
+      location: { directory: dirA },
+      event: {
+        subscribe: () =>
+          (async function* () {
+            await bufferedEvGate;
+            yield { type: "session.created", data: { sessionID: "post-dispose-root", directory: dirA } };
+          })(),
+      },
+      tool: { hook: (n, f) => (ctxJ.hooks["tool." + n] = f) },
+      session: { hook: (n, f) => (ctxJ.hooks["session." + n] = f) },
+    };
+    const disposeJ = await p.setup(ctxJ);
+    calls.length = 0;
+    await disposeJ();
+    releaseBufferedEv();
+    await tick();
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-created").length,
+      0,
+      "disposed instance J must ignore late buffered session.created events",
+    );
+
+    const ctxK = fakeCtx(
+      [{ type: "session.created", data: { sessionID: "post-dispose-root", directory: dirA } }],
+      { directory: dirA },
+    );
+    const disposeK = await p.setup(ctxK);
+    await tick();
+    assert.equal(
+      calls.filter(
+        (c) =>
+          c.argv[3] === "session-created" &&
+          (c.payload.sessionID === "post-dispose-root" ||
+            c.payload.data?.sessionID === "post-dispose-root"),
+      ).length,
+      1,
+      "live instance K must start post-dispose-root without being blocked by disposed instance J",
+    );
+    await disposeK();
+  } finally {
+    globalThis.Bun.spawn = savedSpawn;
+    fsMod.rmSync(tmp, { recursive: true, force: true });
+  }
+});

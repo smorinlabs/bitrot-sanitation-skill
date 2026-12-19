@@ -54,8 +54,8 @@ Every deterministic hook rule lives in `brot`'s central rule registry (`38` buil
 | *"Track `./tmp/bench-out` until PR #42 merges or closes."* | Registers the directory via `brot object register` and attaches a machine-checked `--condition pr-merged-or-closed` blocker. |
 | *"Don't delete `./tmp/bench-out` until PR #42 is actually merged (not just closed)."* | Uses an agent-checked blocker (`--text "keep until PR #42 is verified merged"`) because `pr-merged-or-closed` also clears on closed/unmerged PRs. |
 | *"What's still open from this session?"* | Lists tracked objects, statuses, and blockers from `brot` (after session attribution is confirmed). |
-| *"Clean up this worktree with `--mode archive`."* | Checks effective `[clean] policy` and runs `brot object clean <id> --mode archive --dry-run` first; surfaces any refusals and every `ignored, deleted` file (Git-ignored files such as `.env` are **not** archived and are deleted permanently); confirms if policy requires; cleans and reports the exact undo/restore command (`brot object restore <id>`). |
-| *"Restore the archived worktree."* | Runs `brot object restore <id>` to restore HEAD, staged/unstaged patches, and non-ignored untracked files *(note: live worktree cleanup defaults to `archive` and stale entries fall back to `backup-ref`; `brot object restore` restores archived worktrees, `backup-ref` worktrees/branches, and `quarantine` files/dirs)*. |
+| *"Clean up this worktree."* | Checks effective `[clean] policy` and runs `brot object clean <id> --dry-run -o json` first (live worktrees default to `--mode archive`; stale worktrees fall back to `backup-ref`); surfaces any refusals and every `ignored, deleted` file (Git-ignored files such as `.env` are **not** archived and are deleted permanently); confirms if policy requires; cleans and reports the exact undo/restore command (`brot object restore <id>`). |
+| *"Restore the archived worktree."* | Runs `brot object restore <id>` to restore HEAD, staged/unstaged patches, and non-ignored untracked files *(supported for `archive` worktrees, `quarantine` files/dirs, and `backup-ref` branches/stale worktrees)*. |
 | *"Pick up the leftover worktree from yesterday's crashed session."* | Lists orphaned objects in the directory, asks before running `brot object adopt` / `brot session adopt`, and never cleans an unadopted orphan. |
 | *"Tie this off"* / *"Done for today."* | Produces the structured end-of-session report below. |
 
@@ -71,7 +71,7 @@ Outstanding objects from this session:
   Once unblocked: brot object clean obj_2
 
 Orphaned objects in this directory: 1 (obj_3, worktree /work/old-spike — ask to adopt before cleaning).
-Quarantined / archived items waiting for manual purge: 2 (`brot quarantine list`).
+Quarantined / archived items waiting for purge: 2 (`brot quarantine list`; `[delete] auto-purge` defaults to `background` on `brot 0.11+`, and the skill never runs `brot quarantine purge` unasked).
 ```
 
 ---
@@ -82,11 +82,11 @@ The [`brot` skill](plugins/brot/skills/brot/SKILL.md) turns `brot` into a repeat
 
 - **Iron law against raw deletes + Red Flags table:** Agents never run raw `rm`, `git worktree remove`, `git branch -D`, or `gh pr close` on tracked objects, and register unregistered objects first so every delete runs `brot`'s checks. A Red Flags table counters common LLM shortcuts (*"it's just a scratch file"*, *"the user said clean up"*, *"the dry run looks fine"*).
 - **Fills harness blind spots:** Registers artifacts hooks cannot capture—cloud resources (with print-only delete commands), scratch directories, custom objects, Muse and Pi file writes, and PRs created in Antigravity.
-- **Obeys `[clean] policy` and safety boundaries:** Checks `brot config view --show-origin -o json` and `brot object clean <id> --dry-run` (or `-o json`) before cleanup; waits for explicit approval when your policy requires it; never passes `--on-behalf-of user --yes` without explicit approval in the session; never bypasses `hard-stop` or deny-list (`BROT505`) refusals; never runs `--force-agent` unless you ask (passing your words as `--reason`); and never runs `brot quarantine purge` unasked.
+- **Obeys `[clean] policy` and safety boundaries:** Checks `brot config view --show-origin -o json` and `brot object clean <id> --dry-run -o json` before cleanup; waits for explicit approval when your policy requires it; never passes `--on-behalf-of user --yes` without explicit approval in the session; never bypasses `hard-stop` or deny-list (`BROT505`) refusals; never runs `--force-agent` unless you ask (passing your words as `--reason`); and never runs `brot quarantine purge` unasked.
 - **Honest undo reporting:** Reports each cleaned object's actual mode, accepted soft risks, `preserved_branch` (for PRs), and exact undo/restore command returned by `brot`—never describing irreversible cloud deletes or ignored files as restorable.
-- **Progressive disclosure & clean triggers:** Compact `SKILL.md` triggers on tracking/cleanup work (explicitly carved against `session-loose-ends`); detailed procedures live in [`references/`](plugins/brot/skills/brot/references/) and load on demand.
+- **Progressive disclosure & thin wrapper (`brot 0.11+`):** [`SKILL.md`](plugins/brot/skills/brot/SKILL.md) is a ≤25-line thin facade carrying harness trigger boundaries (`session-loose-ends` carved out), `brot-managed-by: "plugin"` ownership metadata, the iron law against raw deletes, the `brot skill view -o table` + `../../compat.toml` bootstrap, and a safe fallback that withholds destructive cleanup if guidance cannot load. Detailed workflow topics (`registration`, `blockers`, `cleanup`, `degraded-modes`, `end-report`, `rules`, `cloud`) ship inside the `brot` binary and load on demand via `brot skill view <topic>`, so pure CLI upgrades keep agent guidance up to date without plugin re-trust churn.
 
-For CLI flags, full `brot_config.toml` configuration (`[clean] policy`, `[delete.mode-by-type]`, `[guard]` / `[guard.rules]` / `[[guard.custom-rules]]`, `[recognize]` / `[recognize.rules]` / `[[recognize.custom-rules]]` / `[recognize.parse]`), and `brot rule list|view|explain`, see [`smorinlabs/bitrot-sanitation`](https://github.com/smorinlabs/bitrot-sanitation#configuration).
+For CLI flags, `brot skill install` / `status` / `uninstall`, full `brot_config.toml` configuration (`[clean] policy`, `[delete.mode-by-type]`, `[guard]` / `[guard.rules]` / `[[guard.custom-rules]]`, `[recognize]` / `[recognize.rules]` / `[[recognize.custom-rules]]` / `[recognize.parse]`), and `brot rule list|view|explain`, see [`smorinlabs/bitrot-sanitation`](https://github.com/smorinlabs/bitrot-sanitation#configuration).
 
 ---
 
@@ -286,7 +286,7 @@ mkdir -p ~/.config/opencode/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
-*(For Agent Skills clients outside the 8 recognized harnesses—and for Borg One, Pi, or DeepSeek Harness on `brot <= 0.10.0`, which is in `compat.toml`'s range but does not yet read `BORG1_SESSION_ID` / `PI_SESSION_ID` / `DSH_SESSION_ID`—export a stable `BROT_SESSION=other:<session-id>` in a persistent shell (e.g., `export BROT_SESSION="other:$BORG1_SESSION_ID"`, `export BROT_SESSION="other:$PI_SESSION_ID"`, or `export BROT_SESSION="other:$DSH_SESSION_ID"`) or pass `--session other:<session-id>` on each command so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
+*(For Agent Skills clients outside the 8 recognized harnesses—and for Borg One, Pi, or DeepSeek Harness on `brot <= 0.10.0`, which predates native `BORG1_SESSION_ID` / `PI_SESSION_ID` / `DSH_SESSION_ID` support—export a stable `BROT_SESSION=other:<session-id>` in a persistent shell (e.g., `export BROT_SESSION="other:$BORG1_SESSION_ID"`, `export BROT_SESSION="other:$PI_SESSION_ID"`, or `export BROT_SESSION="other:$DSH_SESSION_ID"`) or pass `--session other:<session-id>` on each command so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
 
 ### 3. Verify
 
@@ -298,7 +298,7 @@ Run three independent checks—`brot doctor` alone cannot prove the *current* ag
 
 ### Full-Plugin (Mode A) Upgrades, Re-Trust & Uninstall
 
-Upgrading the **`brot` CLI binary alone** requires **zero** hook re-approval on any harness. Upgrading **this plugin bundle** requires re-trusting in Codex (`/hooks`) and re-approving in Muse because both fingerprint files inside `plugins/brot/`.
+Upgrading the **`brot` CLI binary alone** requires **zero** hook re-approval on any harness. Upgrading **this plugin bundle** requires re-trusting in Codex (`/hooks`) and re-approving in Muse whenever files under `plugins/brot/` change (outside Muse's `version`/`description`-only exception) because both fingerprint files inside `plugins/brot/`.
 
 | Harness | Uninstall (Mode A) | Upgrade & re-trust (Mode A) |
 |---|---|---|
@@ -331,7 +331,7 @@ For **Mode B (Hooks only)** and **Mode C (Skill only)** upgrade/uninstall steps�
 ```sh
 just gen        # regenerate Claude Code, Codex, and Antigravity manifests (harness-kit)
 just gen-check  # fail if any generated manifest is stale
-just test       # hook text, Antigravity & Borg One structure, missing-brot guard, versions, OpenCode, Pi & DeepSeek Harness modules
+just test       # hook text, thin-wrapper & CLI parity, Antigravity & Borg One structure, missing-brot guard, versions, OpenCode, Pi & DeepSeek Harness modules
 BROT_FIXTURES=<brot-checkout>/tests/fixtures/hooks just test   # also replay captured payloads
 agy plugin validate ./plugins/brot   # 0 errors (warns only on Claude's hooks/hooks.json)
 borg1 skills validate ./plugins/brot/skills/brot  # validate Agent Skill frontmatter in Borg One (when borg1 is installed)

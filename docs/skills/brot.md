@@ -1,56 +1,30 @@
 # `brot` skill
 
-**Plugin:** `brot` · **Source:** `plugins/brot/skills/brot/` · **Needs:** the `brot` CLI in the range in `plugins/brot/compat.toml` (`>=0.9.0, <0.11.0`)
+**Plugin:** `brot` · **Source:** `plugins/brot/skills/brot/` · **Needs:** the `brot` CLI in the range in `plugins/brot/compat.toml` (`>=0.11.0, <0.12.0`)
 
-## What it does
+## Thin-wrapper architecture (`brot 0.11+`)
 
-While `brot`'s thin hooks handle deterministic background plumbing (auto-capture
-`C101`–`C401`, opt-in per-rule raw-delete guard `G101`–`G304`, and
-session/compaction reminders), this skill handles agent judgment and cleanup
-discipline across Claude Code, Codex, Muse, OpenCode, Antigravity, Borg One, and Pi:
+While `brot`'s thin hooks handle deterministic background plumbing (auto-capture `C101`–`C401`, auto-close `X101`–`X305`, opt-in per-rule raw-delete guard `G101`–`G306`, and session/compaction reminders), `plugins/brot/skills/brot/SKILL.md` is a thin wrapper (≤25 lines) across Claude Code, Codex, Muse, OpenCode, Antigravity, Borg One, and Pi that ships:
 
-- register objects the hooks missed (and validate hook-captured objects);
-- record blockers;
-- check status, effective cleanup policy (`[clean] policy`), delete modes
-  (`[delete.mode-by-type]`), pre-tool raw-delete guard (`[guard]` /
-  `[guard.rules]`), and individual hook rules via
-  `brot config view --show-origin -o json`, `brot config validate -o json`, and
-  (`brot 0.10+`) `brot rule list|view|explain`;
-- clean up through `brot object clean`, with a `--dry-run` plan
-  (`effective_policy`, `risk_class`), policy-compliant consent, selectable
-  soft-delete modes, and a report;
-- restore quarantined files/directories, archived worktrees, and backed-up local
-  branches via `brot object restore <obj>`;
-- write an end-of-session report of outstanding objects;
-- adopt orphaned objects;
-- hand the user the command that links two sessions.
+- Harness trigger metadata (`name`, `description`, `metadata.brot-stub: "1"`, `metadata.brot-managed-by: "plugin"`);
+- The non-negotiable invariant (*never delete a tracked object except through `brot object clean`*, with the cloud print-only exception);
+- Bootstrap instruction to run `brot skill view -o table`, check `brot --version -o json` against `../../compat.toml` once per session (reporting installed version, required range, and any missing capabilities on mismatch), and drill into Layer 2 topics via `brot skill view <topic> -o table` (`registration`, `blockers`, `cleanup`, `degraded-modes`, `end-report`, `rules`, `cloud`);
+- Safe failure fallback: if `brot` is missing, give install instructions and stop registering; if `brot skill view -o table` fails (older binary or environment error), permit read-only checks and registration while withholding cleanup, `--force-agent`, and `brot quarantine purge` until actual guide content loads.
 
-## When it fires
+All canonical workflow instructions and progressive-disclosure topics live inside the `brot` binary itself. Upgrading `brot` alone automatically updates what agents see without requiring a plugin release or Codex/Muse re-trust.
 
-Registering an object, recording what blocks its cleanup, checking status or
-cleanup policy, cleaning up, restoring soft-deleted objects, wrapping up a
-session, adopting orphaned objects, or linking sessions. General loose ends,
-such as unpushed commits or zombie jobs, belong to `session-loose-ends`.
+## What it covers (served by `brot skill view -o table` / `brot skill list`)
 
-## Rules it enforces
-
-- Never delete a tracked object except through `brot object clean`.
-- Always inspect `effective_policy` and `risk_class` (`low`, `soft-risk`,
-  `hard-stop`) from `brot config view` and `brot object clean --dry-run`. Follow
-  the stored `[clean] policy` (`confirm-each`, `confirm-batch`, `auto-low-risk`,
-  `auto`, `direct`) and never pass `--on-behalf-of user --yes` without explicit
-  user approval in the session.
-- Hard stops are never bypassed under any policy (including `direct`).
-- Never use `--force-agent` unless the user asks, and pass their words as
-  `--reason`.
-- Never purge quarantined items or archived worktrees unless the user asks.
+- Registering objects hooks missed and validating `needs_validation` captures (`brot skill view registration -o table`);
+- Recording, evaluating, and resolving checked and free-text blockers (`brot skill view blockers -o table`);
+- Running `--dry-run`, obeying `[clean] policy`, handling `[close]` / `brot reconcile` and refusals (`BROT502`–`BROT505`), restoring soft-deleted objects, adopting orphans, and purging (`brot skill view cleanup -o table`);
+- Diagnosing missing `brot`, uninitialized/outdated DBs, and silent hook failures (`brot skill view degraded-modes -o table`);
+- Writing the structured end-of-session report (`brot skill view end-report -o table`);
+- Inspecting built-in and custom hook capture/close/guard rules (`brot skill view rules -o table`);
+- Tracking and print-cleaning cloud resources (`brot skill view cloud -o table`).
 
 ## Files
 
 | File | Holds |
 |---|---|
-| `SKILL.md` | The iron law, first-use checks (`brot --version -o json` capabilities), the workflow, cleanup policy rules, the end report, Red Flags |
-| `references/registration.md` | Automatic and manual registration, status, config inspection, linking sessions |
-| `references/blockers.md` | Checked and agent blockers, session-start and post-compaction context |
-| `references/cleanup.md` | `[clean] policy`, `[guard] mode`, plan, modes by type, restore, refusals, force, orphans, purge |
-| `references/degraded-modes.md` | `brot` missing or out of range, capabilities check, checking that hooks run, schema/config diagnostics |
+| `SKILL.md` | Thin Layer 0 plugin wrapper (`brot-stub: "1"`, `brot-managed-by: "plugin"`), iron law against raw deletes, `brot skill view -o table` + `../../compat.toml` bootstrap, and safe failure fallback |

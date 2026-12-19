@@ -6,12 +6,21 @@ gen:
 gen-check:
     uv run harness-kit gen --check
 
-# hook text, missing-brot guard, and (with BROT_FIXTURES) shim replay
+# thin-wrapper contract and (when compatible BROT_BIN/PATH exists) live CLI parity
+parity:
+    python3 -I tests/parity.py
+
+# hook text, missing-brot guard, parity checks, OpenCode/Pi/DeepSeek Harness modules, and (with BROT_FIXTURES) shim replay
+# Runs every suite even if one fails so parity, OpenCode, Pi, and DeepSeek Harness tests are never masked.
 test:
-    python3 -I tests/hooks.py
-    node --test tests/opencode.test.mjs
-    node --test tests/pi.test.mjs
-    node --test tests/deepseek-harness.test.mjs
+    #!/usr/bin/env sh
+    status=0
+    python3 -I tests/hooks.py || status=1
+    python3 -I tests/parity.py || status=1
+    node --test tests/opencode.test.mjs || status=1
+    node --test tests/pi.test.mjs || status=1
+    node --test tests/deepseek-harness.test.mjs || status=1
+    exit "$status"
 
 all: gen-check test
 

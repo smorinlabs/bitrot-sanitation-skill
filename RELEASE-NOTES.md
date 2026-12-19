@@ -1,5 +1,17 @@
 # Release notes
 
+## Unreleased (target v0.4.0)
+
+**Requires `brot` `>=0.11.0, <0.12.0`.** P32 makes no hook declaration changes. *(PR #25 and PR #28 since `v0.3.0` added `EnterWorktree`/`ExitWorktree`/`apply_patch`/MCP matchers to Claude Code and Codex hooks, so local `tests/hooks.py` runs require `HOOK_CHANGE_FLAGGED=1` until `v0.4.0` is tagged.)*
+
+### Changed
+- **Thin-wrapper `SKILL.md` cutover (`P32`):** replaced `plugins/brot/skills/brot/SKILL.md` with a ≤25-line thin plugin stub (`metadata.brot-stub: "1"`, `metadata.brot-managed-by: "plugin"`) carrying the `brot object clean` invariant (with cloud print-only exception), delegating progressive-disclosure guidance to `brot skill view -o table` / `brot skill view <topic>`, keeping the once-per-session `../../compat.toml` compatibility check, and withholding cleanup, `--force-agent`, and `brot quarantine purge` if guidance fails to load. Removed duplicated `plugins/brot/skills/brot/references/*.md` — the `brot` CLI is now the single source of truth, so pure CLI upgrades keep agent instructions current without plugin releases or Codex/Muse re-trust.
+- **Supported `brot` range (`DS-03`):** raised `plugins/brot/compat.toml` to `>=0.11.0, <0.12.0` (advertising `cli-skill-guide` and `skill-setup`).
+- **OpenCode hardening & ownership boundary (`plugins/brot/opencode/brot.js`):** fixed write pre-stat directory precedence to match `brot hook opencode`, guarded `JSON.stringify` / per-event errors / session eviction / UTF-8 byte cap, and intentionally omitted any `// brot-managed: v1` header from the plugin checkout (the CLI prepends `// brot-managed: v1` only on CLI-installed files so manual plugin copies are never conflated with CLI-owned files).
+- **Parity tests (`tests/parity.py`) & CI wiring:** verifies thin-stub YAML frontmatter ownership, full safety invariant, removal of `references/`, `tomllib`-parsed `compat.toml` bounds (enforcing both lower and upper semver bounds unless `BROT_ALLOW_DEV_VERSION=1` is explicitly set for pre-release cross-repo runs), and live parity across `~/.claude/skills/brot/SKILL.md`, `~/.agents/skills/brot/SKILL.md`, all hook files, OpenCode `brot.js`, and all 7 `brot skill view <topic>` modules. Wired into both `check` (offline) and `corpus-replay` (live) CI jobs and `just parity` / `just test`.
+
+> **Re-approval required for this plugin upgrade (DS-05):** because this release updates files inside `plugins/brot/` (shrinking `skills/brot/`, updating `compat.toml` and `opencode/brot.js`, adding Borg One and Pi support, plus PR #25 and PR #28 matcher updates since `v0.3.0`), Codex and Muse require re-trusting / re-approving on upgrade. Future **pure-CLI** `brot` releases update agent guidance automatically without a plugin release or re-approval (future plugin bundle updates that touch files under `plugins/brot/` will still require re-approval).
+
 ## v0.3.0 (2026-12-17)
 
 **Supports `brot` 0.10.0. Hook definitions are unchanged on every harness.** `brot` 0.10 changes wording and output only; its exit codes, error codes and error envelope are unchanged.

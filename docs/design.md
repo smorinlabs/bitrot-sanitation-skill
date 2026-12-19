@@ -45,14 +45,13 @@ plugins/brot/
   hooks/antigravity-hooks.json      hand-maintained; Antigravity hooks source
   hooks/borg1-hooks.toml            hand-maintained; Borg One (`borg1`) hooks snippet
   opencode/package.json             hand-maintained; OpenCode ESM plugin package manifest
-  opencode/brot.js                  hand-maintained; OpenCode V2 server plugin module
+  opencode/brot.js                  hand-maintained; OpenCode V2 server plugin module (no CLI ownership header)
   pi/brot.ts                        hand-maintained; Pi TypeScript extension
   package.json                      hand-maintained; Pi package manifest (pi.extensions, pi.skills)
   deepseek-harness/brot.mjs         hand-maintained; DeepSeek Harness Cordis plugin
   deepseek-harness/package.json     hand-maintained; DeepSeek Harness dsh.bundle manifest
   deepseek-harness/cordis.patch.yml hand-maintained; DeepSeek Harness bundle patch
-  skills/brot/SKILL.md
-  skills/brot/references/*.md       CV-02 split
+  skills/brot/SKILL.md              thin Layer 0 plugin wrapper (<=25 lines; topics live in brot CLI)
   compat.toml                       supported brot range (DS-03)
 .claude-plugin/marketplace.json     generated
 .agents/plugins/marketplace.json    generated (Codex)
@@ -177,30 +176,36 @@ Rules that keep approvals valid across releases:
 - **Session ID in shells (`FR-HOOK-4`):** DeepSeek Harness sets `DSH_SESSION_ID` in local `bash`/`pwsh` and persistent PTY shells, and `brot` reads it automatically.
 - **Guard (DG-01):** missing `brot`, spawn errors, malformed stdout, and missing optional Cordis services fail open cleanly.
 
-## 5. Skill
+## 5. Skill (CV-02, thin-wrapper architecture)
 
-`SKILL.md` holds:
+`plugins/brot/skills/brot/SKILL.md` is a thin Layer 0 wrapper (≤25 lines) carrying:
 
-- the description (CV-03, 300–500 characters, carved against `session-loose-ends`, CV-04);
-- the iron law, "never delete a tracked object except through `brot`";
-- a Red Flags table (CV-07);
-- the workflow: register, record a blocker, check status, clean up, end report, link sessions.
+- the action-scoped description (CV-03, 300–500 characters, carved against `session-loose-ends`, CV-04);
+- ownership metadata (`metadata.brot-stub: "1"` and `metadata.brot-managed-by: "plugin"` so `brot skill install` / `uninstall` never conflate plugin checkouts or Mode C symlinks with CLI-installed stubs);
+- the non-negotiable iron law ("never raw-delete a tracked object; use `brot object clean`, with the cloud print-only exception; register untracked items first");
+- the bootstrap command (`brot skill view -o table`) plus the once-per-session `brot --version -o json` vs. `../../compat.toml` check (reporting installed version, required range, and any missing capabilities on mismatch);
+- a safe failure fallback: if `brot` is missing, tell the user and stop registering; if `brot skill view -o table` fails (older binary or environment error), inspect `brot --version -o json` and `brot --help`, permit read-only checks and registration, and withhold cleanup, `--force-agent`, and `brot quarantine purge` until actual relevant guidance loads.
 
-References (CV-02):
+Canonical progressive-disclosure guidance lives inside the `brot` binary (`brot 0.11+`), so pure CLI upgrades keep agent instructions current without plugin releases or Codex/Muse re-trust:
 
-| File | Holds |
+| Surface | Holds |
 |---|---|
-| `registration.md` | What hooks register automatically, and the manual commands |
-| `blockers.md` | How to add, evaluate and resolve blockers |
-| `cleanup.md` | Cleanup policy (`SK-17`), pre-tool guard, plan, modes by type (`SK-21`), restore (`SK-22`), soft risks, hard stops, force rules (`SK-11`), and how to report a delete |
-| `degraded-modes.md` | `brot` missing, version out of range, the DG-06 checks and their fix commands |
-| `harness-claude-code.md`, `harness-codex.md`, `harness-muse.md`, `harness-opencode.md`, `harness-antigravity.md`, `harness-borg1.md`, `harness-pi.md`, `harness-deepseek-harness.md` (currently in repo docs `README.md` and `docs/installation.md`, not bundled inside `plugins/brot/`) | Install, trust/enablement step, verification command (HC-02, HC-10) |
+| `brot skill view -o table` (Layer 1 overview) | Compact live environment snapshot (version, capabilities, `[clean] policy`, soft-delete defaults, `[guard] mode`, DB status, current harness hook status), iron law, Red Flags table (CV-07), first-use session/registration hook verification rule, workflow summary, and `-o table` topic routing table |
+| `brot skill view registration -o table` | What hooks register automatically, trust levels, validation, and manual commands |
+| `brot skill view blockers -o table` | How to add, evaluate, and resolve checked and agent blockers |
+| `brot skill view cleanup -o table` | Cleanup policy (`SK-17`), `[close]` auto-close & `brot reconcile`, `--dry-run -o json` plans, soft-delete modes by type (`SK-21`), restore (`SK-22`), soft risks, hard stops, force rules (`SK-11`), and honest undo reporting |
+| `brot skill view degraded-modes -o table` | `brot` missing, version out of range, uninitialized/behind DBs, and DG-06 hook diagnostics with fix commands |
+| `brot skill view end-report -o table` | Structured end-of-session report, orphan adoption, and session linking |
+| `brot skill view rules -o table` | Inspecting built-in and custom capture/close/guard/parse rules (`brot rule list\|view\|explain`) |
+| `brot skill view cloud -o table` | Print-only cloud registration, `--check-command`, and `mark-cleaned` |
+
+Harness setup and install/trust/verification guides (Claude Code, Codex, Muse, OpenCode, Antigravity, Borg One, Pi, DeepSeek Harness) remain in repo docs (`README.md` and `docs/installation.md`, not bundled inside `plugins/brot/`).
 
 The skill never uses `--force-agent` unless the user asks for it, and then passes the user's request as `--reason` (OQ-15 (f)).
 
 ## 6. Version compatibility (DS-03)
 
-`plugins/brot/compat.toml` holds `brot = ">=0.9.0, <0.11.0"` (floor 0.9.0 covers Phase 2: post-compact context, stored cleanup policy, selectable soft-delete modes & restore, and the pre-tool raw-delete guard; 0.10 changes wording only and is verified against `brot` 0.10.0). It is the only place the supported range is written down. The skill reads it, runs `brot --version -o json` (checking `version` and `capabilities`), and reports any mismatch with the install command (DG-02). Hooks do not check the range (§1.1). `compat.toml` will bump once `brot` cuts its release containing native `Harness::Borg1`, `Harness::Pi`, and `Harness::DeepSeekHarness` support (post-`0.10.0`).
+`plugins/brot/compat.toml` holds `brot = ">=0.11.0, <0.12.0"` (floor 0.11.0 covers the built-in `brot skill` progressive-disclosure guide and plugin-aware setup, advertising `"cli-skill-guide"` and `"skill-setup"` in `brot --version -o json`, as well as `auto-close-capture`, `reconcile`, and native `Harness::Borg1`, `Harness::Pi`, and `Harness::DeepSeekHarness` support). It is the only place the supported range is written down. The thin plugin stub directs the agent to compare `brot --version -o json` against `../../compat.toml` once per session and report the installed version, required range, and any missing capabilities on mismatch (DG-02). Hooks do not check the range (§1.1).
 
 ## 7. Tests
 
@@ -208,8 +213,9 @@ The skill never uses `--force-agent` unless the user asks for it, and then passe
 |---|---|---|
 | Manifests | Each harness accepts the plugin | `claude plugin validate`, `muse plugins validate --json` (zero errors), `agy plugin validate --json ./plugins/brot` (zero errors; warns only on Claude's `hooks/hooks.json`), `harness-kit gen --check` |
 | Hook text | Every command matches the §3.1 table, Antigravity JSON and Borg One TOML (`tomllib`) structure/sync hold, `opencode/package.json`, Pi `package.json`, and `deepseek-harness/package.json` versions match `plugin.meta.toml`, and the stability check from §3.3 passes | `python3 -I tests/hooks.py` |
+| Thin-wrapper & CLI parity | Validates nested frontmatter ownership (`metadata.brot-stub: "1"`, `metadata.brot-managed-by: "plugin"`), description, full safety invariant, exact plugin origin comment before normalization, removal of `references/`, strict `compat.toml` range & prerelease semver precedence, absence of `// brot-managed: v1` in `opencode/brot.js`, and (with `BROT_BIN` or compatible `brot` on `PATH`) live parity against `brot skill install`, `brot skill view -o table`, and all 7 Layer 2 topics under `BROT_OUTPUT=name` | `python3 -I tests/parity.py` (offline in `check` CI job; live in `corpus-replay` CI job via `just test`) |
 | Shim replay | Each declared command, run with a payload on stdin and a throwaway `BROT_DB`, records the expected outcome in `brot`'s hook-event record (DEP-13), prints a JSON object on stdout with empty stderr for Antigravity, and prints empty or JSON-object stdout with empty stderr for Borg One | Fixtures come from `BROT_FIXTURES`, a path to brot's checkout. None are copied into this public repo (CV-09). Without `BROT_FIXTURES`, the test is skipped and says so; Borg One replay also skips cleanly if `BROT_FIXTURES/borg1` is absent or the installed `brot` does not yet support `borg1` |
-| OpenCode module | The mappings in §4.1, against a fake `ctx` | `node --test tests/opencode.test.mjs`, no dependencies (NF-05) |
+| OpenCode module | The mappings in §4.1, absolute directory precedence, cross-directory disposal, UTF-8 byte boundary cap, eviction, and corpus replay against a fake `ctx` | `node --test tests/opencode.test.mjs`, no dependencies (NF-05) |
 | Pi extension | The mappings in §4.2 (startup/lineage, `tool_call` `warn`/`deny`/fail-open, `tool_result` trimming, `session_compact`, non-mutating `context` injection, `session_shutdown`), against a fake Pi API | `node --test tests/pi.test.mjs`, no dependencies (NF-05) |
 | DeepSeek Harness plugin | The mappings in §4.3 (`agent/created`, `agent/disposed`, `tools/pre-execute` `deny`/`warn`/fail-open, `tools/post-execute`, `tools/result` trimming, `subagent/start`/`end`, async `compaction/end`, plus real `brot` replay when `BROT_FIXTURES` is set and `brot` supports `deepseek-harness`) | `node --test tests/deepseek-harness.test.mjs`, no dependencies (NF-05) |
 | Missing `brot` | Every shell-guarded shim exits 0 when `PATH` has no `brot` (empty stdout on Claude Code/Codex/Borg One; `{}` on Antigravity) | `python3 -I tests/hooks.py` |

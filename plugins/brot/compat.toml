@@ -1,6 +1,6 @@
 # Supported brot versions (DS-03). The only place this range is written.
-# The skill reads it and compares it with `brot --version -o json`.
-# Floor 0.9.0 covers Phase 2: post-compact context, stored cleanup policy,
-# selectable soft-delete modes & restore, and the pre-tool raw-delete guard.
-# brot 0.10 changes message wording only (no exit or error code changes).
-brot = ">=0.9.0, <0.11.0"
+# Floor 0.11.0 covers P32: the built-in progressive-disclosure agent guide
+# (`brot skill view`, `brot skill list`; capability `cli-skill-guide`) and
+# plugin-aware direct setup (`brot skill status|install|uninstall`; `skill-setup`).
+# Older binaries degrade via the `--help` fallback in the thin SKILL.md stub.
+brot = ">=0.11.0, <0.12.0"

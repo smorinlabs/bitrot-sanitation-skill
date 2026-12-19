@@ -10,7 +10,14 @@ Choose the integration mode that fits your workflow (mode letters match [`bitrot
 | **[Mode B: Hooks Only (No Skill)](#mode-b-hooks-only-no-skill)** | Same as Mode A | Same as Mode A | No | Per harness (Codex `/hooks`, Muse `approve`, Borg One project trust) |
 | **[Mode C: Skill Only (No Hooks)](#mode-c-skill-only-no-hooks)** | No *(agent registers explicitly)* | No | Yes | None |
 
-> **Switching modes:** Remove any overlapping manual hooks or standalone skill symlinks before installing the full plugin (and remove the full plugin before switching to Hooks-only or Skill-only) so hooks do not fire twice or silently change modes on upgrade.
+> **CLI direct setup alternative (`brot 0.11+`):** If you prefer not to install via a marketplace plugin (or use OpenCode/Antigravity without cloning this repository), preview and install directly from the CLI:
+> - `brot skill install --dry-run` — preview what would be installed across all detected harnesses (unqualified `brot skill install` targets every detected harness).
+> - `brot skill install --harness opencode` — target a single harness (accepts `claude-code`, `codex`, `muse`, `opencode`, `antigravity`, `borg1`, `pi`).
+> - `brot skill install --skill-only` — install only the thin `SKILL.md` stubs (Mode C equivalent, no hooks).
+>
+> `brot skill status` detects installed plugins, Mode C symlinks, and existing hooks, and `brot skill install` skips plugin-managed harnesses and preserves Mode C symlinks and plugin-owned files (`brot-managed-by: "plugin"`). On Muse, `brot skill install` hands hook installation off to the native Muse plugin commands below; on Borg One it leaves `~/.borg1/config.toml` untouched, and on Pi it leaves extensions to `pi install` / `~/.pi/agent/extensions/`.
+>
+> **Switching modes:** `brot skill uninstall` removes exact CLI-installed stubs (`brot-managed-by: "cli"`), CLI-owned OpenCode files (`// brot-managed: v1`), and recognized canonical JSON hook handlers (regardless of whether those canonical handlers were originally installed by `brot skill install` or manually merged via Mode B), while preserving unrelated settings, modified handlers, marketplace plugins, Mode C symlinks, manual `brot.js` copies, and disabled Antigravity preferences (`"enabled": false`). Always preview with `brot skill uninstall --dry-run` before switching modes, and remove any overlapping manual symlinks or plugin installs separately so hooks do not fire twice.
 
 ---
 
@@ -168,7 +175,7 @@ python3 -c 'import pathlib, tomllib; tomllib.loads(pathlib.Path("~/.borg1/config
 
 ### Pi
 
-Requires a `brot` build with native `pi` (`Harness::Pi`) harness support (post-`0.10.0`; until a `brot` release includes it, install from the `feat/pi-harness-support` branch, e.g. `cargo install --git https://github.com/smorinlabs/bitrot-sanitation.git --branch feat/pi-harness-support --locked`). Although `brot` `0.10.0` passes `plugins/brot/compat.toml`'s current `>=0.9.0, <0.11.0` range, `brot <= 0.10.0` ignores `brot hook pi` and `PI_SESSION_ID`, leaving auto-capture, session attribution, and the `[guard]` pre-tool check silently inactive (`compat.toml` will update once a `brot` release ships `Harness::Pi`).
+Requires a `brot` build with native `pi` (`Harness::Pi`) harness support (post-`0.10.0`; until a `brot` release includes it, install from the `feat/pi-harness-support` branch, e.g. `cargo install --git https://github.com/smorinlabs/bitrot-sanitation.git --branch feat/pi-harness-support --locked`). Builds without `Harness::Pi` ignore `brot hook pi` and `PI_SESSION_ID`, leaving auto-capture, session attribution, and the `[guard]` pre-tool check silently inactive.
 
 Pi loads global extensions from `~/.pi/agent/extensions/` and skills from `~/.pi/agent/skills/` (or `~/.agents/skills/`), and also supports installing local Pi packages via `pi install`. Clone the repository (or set `CLONE_DIR` to your existing clone's absolute path) and either symlink both:
 
@@ -250,7 +257,7 @@ Wire only the hook definitions for your harness:
   ln -s "$CLONE_DIR/plugins/brot/opencode" ~/.config/opencode/plugins/brot
   ```
   - *Upgrade / Uninstall:* `opencode plugin update brot-opencode` / `opencode plugin remove brot-opencode` (or `git -C "$CLONE_DIR" pull` / remove `~/.config/opencode/plugins/brot` for symlinked installs).
-- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support (post-`0.10.0`, e.g. from the `feat/pi-harness-support` branch until a `brot` release includes it; `brot <= 0.10.0` silently ignores `brot hook pi` even though it passes `compat.toml`'s current range). Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
+- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support (`brot >=0.11.0` / post-`0.10.0`; `brot <= 0.10.0` is outside `compat.toml`'s `>=0.11.0, <0.12.0` range and silently ignores `brot hook pi`). Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
   ```sh
   CLONE_DIR="$PWD/bitrot-sanitation-skill"
   git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
@@ -329,13 +336,13 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 
 *(Muse also supports `muse skills install` / `muse skills list` in addition to shared `~/.agents/skills` discovery.)*
 
-> **If you copy instead of symlink:** copying only `plugins/brot/skills/brot` removes `../../compat.toml`, so the skill's automatic version-range check will not find `compat.toml`, and `git pull` will not update your copy. Keep `compat.toml` two levels above the copied `skills/brot/` directory (or verify `brot --version -o json` manually against `>=0.9.0, <0.11.0`) and re-copy after pulling updates.
+> **If you copy instead of symlink:** copying only `plugins/brot/skills/brot` removes `../../compat.toml`, so the stub's once-per-session `compat.toml` version-range check will not find `compat.toml`, and `git pull` will not update your copy. Keep `compat.toml` two levels above the copied `skills/brot/` directory (or verify `brot --version -o json` manually against `>=0.11.0, <0.12.0`) and re-copy after pulling updates. (Or use `brot skill install --skill-only` to let the CLI manage thin stubs directly.)
 
 **What changes without hooks:**
 - The agent registers objects explicitly with `brot object register` instead of relying on automatic post-tool capture.
 - Session-start / `post-compact` context injection and the `[guard]` pre-tool raw-delete guard do not run.
 - `brot doctor` reports no hooks declared for the harness (expected in skill-only mode).
-- **Session attribution on unsupported harnesses (and `brot <= 0.10.0` on Borg One / Pi / DeepSeek Harness):** `brot` automatically reads session IDs from the eight recognized harnesses (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, and — on `brot` builds with native `borg1`/`pi`/`deepseek-harness` support, post-`0.10.0` — `BORG1_SESSION_ID`, `PI_SESSION_ID`, and `DSH_SESSION_ID`). Because `brot` `0.10.0` is within `compat.toml`'s current supported range (`>=0.9.0, <0.11.0`) but does not yet read `BORG1_SESSION_ID`, `PI_SESSION_ID`, or `DSH_SESSION_ID`, Borg One, Pi, and DeepSeek Harness users on `brot <= 0.10.0` (as well as users of other Agent Skills clients without a recognized variable) should export a stable `BROT_SESSION=other:<session-id>` in a persistent shell (for example `export BROT_SESSION="other:$BORG1_SESSION_ID"`, `export BROT_SESSION="other:$PI_SESSION_ID"`, or `export BROT_SESSION="other:$DSH_SESSION_ID"`) or pass `--session other:<session-id>` on each `brot` command so non-interactive registrations do not record as `unattributed`.
+- **Session attribution on unsupported harnesses (and `brot <= 0.10.0` on Borg One / Pi / DeepSeek Harness):** `brot` `0.11+` automatically reads session IDs from all eight recognized harnesses (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `BORG1_SESSION_ID`, `PI_SESSION_ID`, and `DSH_SESSION_ID`). Users of other Agent Skills clients without a recognized variable (or Borg One / Pi / DeepSeek Harness users running `brot <= 0.10.0`) should export a stable `BROT_SESSION=other:<session-id>` in a persistent shell (for example `export BROT_SESSION="other:$BORG1_SESSION_ID"`, `export BROT_SESSION="other:$PI_SESSION_ID"`, or `export BROT_SESSION="other:$DSH_SESSION_ID"`) or pass `--session other:<session-id>` on each `brot` command so non-interactive registrations do not record as `unattributed`.
 - Run `brot doctor --discover` periodically to spot unregistered worktrees or branches near tracked repos.
 
 - **Upgrade (Mode C):** `git -C "$CLONE_DIR" pull` (for symlinked installs; re-copy for copied installs).
@@ -380,7 +387,8 @@ If the registration has no session ID or points to a different session, inspect 
 
 `brot doctor` does not check whether your harness loaded the `brot` skill. Confirm discovery explicitly:
 - Inspect your harness's loaded plugins/skills (for example `agy plugin list`, `borg1 skills list`, `muse skills list`, or your harness's skill/plugin menu).
-- Start a session and ask the agent: *"Check `brot` status for this session."* Confirm the agent runs `brot --version -o json` against `compat.toml` and uses `brot` commands rather than inspecting the filesystem raw.
+- **Plugin-managed or Mode C symlinked installs (`brot-managed-by: "plugin"`):** start a session and ask the agent: *"Check `brot` status for this session."* Confirm the agent runs `brot skill view -o table` (verifying full guide content loads, not just a slug), compares `brot --version -o json` against `../../compat.toml` (`>=0.11.0, <0.12.0`), and uses `brot` commands rather than inspecting the filesystem raw.
+- **CLI-managed installs (`brot skill install` / `--skill-only`, `brot-managed-by: "cli"`):** start a session and ask *"Check `brot` status for this session."* Confirm the agent runs `brot skill view -o table` (loading full guide content directly from the installed `brot` binary — CLI-managed stubs intentionally omit the `../../compat.toml` check) and uses `brot` commands rather than inspecting the filesystem raw.
 
 ### 4. Check merged configuration (optional)
 
