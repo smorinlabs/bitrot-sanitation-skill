@@ -12,3 +12,54 @@ test:
     node --test tests/opencode.test.mjs
 
 all: gen-check test
+
+# Run local CI parity checks for the current OS (override via LOCAL_CI_OS_OVERRIDE=Linux|Darwin; pass --dry-run to preview)
+[group('workflow')]
+[positional-arguments]
+ci-local *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dry_run=0
+    for arg in "$@"; do
+        case "$arg" in
+            --dry-run) dry_run=1 ;;
+            *) echo "Unknown option for ci-local: $arg (supported: --dry-run)" >&2; exit 2 ;;
+        esac
+    done
+    raw_os="${LOCAL_CI_OS_OVERRIDE:-$(uname -s)}"
+    case "$raw_os" in
+        Darwin|darwin|macOS|macos) target_os="macos" ;;
+        Linux|linux)               target_os="linux" ;;
+        *) echo "Unsupported OS for ci-local: ${raw_os}" >&2; exit 1 ;;
+    esac
+    echo "[ci-local] target_os=${target_os} (portable suite)"
+    if [ -z "${BROT_FIXTURES:-}" ] && [ -z "${BROT_EVAL_CORPUS:-}" ]; then
+        echo "[ci-local] SKIP (cross-repo): corpus-replay requires smorinlabs/bitrot-sanitation checkout (set BROT_FIXTURES/BROT_EVAL_CORPUS to include)"
+    fi
+    if [ "$dry_run" -eq 1 ]; then
+        echo "[ci-local] dry-run:"
+        echo "  - just gen-check"
+        echo "  - just test"
+        exit 0
+    fi
+    command -v uv >/dev/null 2>&1 || { echo "missing required tool: uv (brew install uv)" >&2; exit 1; }
+    command -v python3 >/dev/null 2>&1 || { echo "missing required tool: python3" >&2; exit 1; }
+    command -v node >/dev/null 2>&1 || { echo "missing required tool: node (>=22)" >&2; exit 1; }
+    if [ -z "${HOOK_CHANGE_FLAGGED+x}" ]; then
+        latest_tag="$(git tag --list 'v*' --sort=-v:refname | head -n 1 || true)"
+        if [ -n "$latest_tag" ] && git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
+            hook_paths=(
+                "plugins/brot/hooks/hooks.json"
+                "plugins/brot/hooks/codex-hooks.json"
+                "plugins/brot/hooks/antigravity-hooks.json"
+                "plugins/brot/hooks.json"
+                "plugins/brot/.muse-plugin/plugin.json"
+            )
+            if ! git diff --quiet "$latest_tag" origin/main -- "${hook_paths[@]}" \
+                && git diff --quiet origin/main -- "${hook_paths[@]}"; then
+                echo "[ci-local] Note: origin/main already differs from ${latest_tag} (unreleased hook-change); setting HOOK_CHANGE_FLAGGED=1 (matches push CI)"
+                export HOOK_CHANGE_FLAGGED=1
+            fi
+        fi
+    fi
+    just gen-check test
