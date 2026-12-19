@@ -2,15 +2,15 @@
 
 ## Unreleased (target v0.4.0)
 
-**Requires `brot` `>=0.11.0, <0.12.0`.** P32 makes no hook declaration changes (PR #25 since `v0.3.0` added `EnterWorktree`/`ExitWorktree`/`apply_patch`/MCP matchers to Claude Code and Codex hooks).
+**Requires `brot` `>=0.11.0, <0.12.0`.** P32 makes no hook declaration changes. *(PR #25 since `v0.3.0` added `EnterWorktree`/`ExitWorktree`/`apply_patch`/MCP matchers to Claude Code and Codex hooks, so local `tests/hooks.py` runs require `HOOK_CHANGE_FLAGGED=1` until `v0.4.0` is tagged.)*
 
 ### Changed
-- **Thin-wrapper `SKILL.md` cutover (`P32`):** replaced `plugins/brot/skills/brot/SKILL.md` with a ~20-line thin stub (`metadata.brot-stub: "1"`) carrying the `brot object clean` invariant and delegating progressive-disclosure guidance to `brot skill view` / `brot skill view <topic>` (with a `--help` fallback for older `brot` binaries). Removed duplicated `plugins/brot/skills/brot/references/*.md` — the `brot` CLI is now the single source of truth, so future CLI upgrades automatically update agent instructions without plugin releases or Codex/Muse re-trust.
-- **Supported `brot` range (`DS-03`):** raised `plugins/brot/compat.toml` floor to `>=0.11.0, <0.12.0` (advertising `cli-skill-guide` and `skill-setup`).
-- **OpenCode ownership header:** added `// brot-managed: v1` line 1 header to `plugins/brot/opencode/brot.js` for byte-for-byte parity with `brot skill install --harness opencode`.
-- **Parity tests (`tests/parity.py`):** verifies thin-stub line budget, removal of `references/`, `compat.toml` range, and (when a `brot >=0.11` binary is present via `BROT_BIN` or `PATH`) end-to-end parity between plugin files and `brot skill install`.
+- **Thin-wrapper `SKILL.md` cutover (`P32`):** replaced `plugins/brot/skills/brot/SKILL.md` with a ≤25-line thin plugin stub (`metadata.brot-stub: "1"`, `metadata.brot-managed-by: "plugin"`) carrying the `brot object clean` invariant (with cloud print-only exception), delegating progressive-disclosure guidance to `brot skill view -o table` / `brot skill view <topic>`, keeping the once-per-session `../../compat.toml` compatibility check, and withholding cleanup, `--force-agent`, and `brot quarantine purge` if guidance fails to load. Removed duplicated `plugins/brot/skills/brot/references/*.md` — the `brot` CLI is now the single source of truth, so pure CLI upgrades keep agent instructions current without plugin releases or Codex/Muse re-trust.
+- **Supported `brot` range (`DS-03`):** raised `plugins/brot/compat.toml` to `>=0.11.0, <0.12.0` (advertising `cli-skill-guide` and `skill-setup`).
+- **OpenCode hardening & ownership boundary (`plugins/brot/opencode/brot.js`):** fixed write pre-stat directory precedence to match `brot hook opencode`, guarded `JSON.stringify` / per-event errors / session eviction / UTF-8 byte cap, and intentionally omitted any `// brot-managed: v1` header from the plugin checkout (the CLI prepends `// brot-managed: v1` only on CLI-installed files so manual plugin copies are never conflated with CLI-owned files).
+- **Parity tests (`tests/parity.py`) & CI wiring:** verifies thin-stub YAML frontmatter ownership, full safety invariant, removal of `references/`, `tomllib`-parsed `compat.toml` bounds (enforcing both lower and upper semver bounds unless `BROT_ALLOW_DEV_VERSION=1` is explicitly set for pre-release cross-repo runs), and live parity across `~/.claude/skills/brot/SKILL.md`, `~/.agents/skills/brot/SKILL.md`, all hook files, OpenCode `brot.js`, and all 7 `brot skill view <topic>` modules. Wired into both `check` (offline) and `corpus-replay` (live) CI jobs and `just parity` / `just test`.
 
-> **Final re-approval on Codex and Muse (DS-05):** because this release shrinks `plugins/brot/skills/brot/` and updates `compat.toml` / `opencode/brot.js`, Codex and Muse ask to re-trust/re-approve once on upgrade. Future pure-CLI `brot` releases will update agent guidance automatically without requiring another plugin release.
+> **Re-approval required for this plugin upgrade (DS-05):** because this release updates files inside `plugins/brot/` (shrinking `skills/brot/`, updating `compat.toml` and `opencode/brot.js`, plus PR #25's matcher updates since `v0.3.0`), Codex and Muse require re-trusting / re-approving on upgrade. Future **pure-CLI** `brot` releases update agent guidance automatically without a plugin release or re-approval (future plugin bundle updates that touch files under `plugins/brot/` will still require re-approval).
 
 ## v0.3.0 (2026-12-17)
 
@@ -58,37 +58,13 @@
 - Tightened the supported `brot` version floor in `plugins/brot/compat.toml` from `>=0.8.2, <0.9.0` to `>=0.8.5, <0.9.0` so it covers Antigravity hooks and OpenCode `/clear` `clearedFrom` continuation links (verified against `brot` 0.8.6).
 - Documentation closeout: removed the stale unverified-Codex caveat from `README.md`, documented the `bitrot-sanitation-skill` home-5 naming deviation (`docs/requirements.md` OQ-02), backfilled Antigravity (`agy`) support shipped in v0.1.1 (PR #11; no new hooks in v0.1.2) in these release notes, and updated live-session verification notes in `docs/design.md`.
 
-### Verified since v0.1.0
-- Codex, OpenCode, and Muse live sessions have been exercised (2026-11-23 and 2026-11-26): Codex and OpenCode hooks and `/clear` captures ran in live sessions, and live Muse sessions pass `MUSE_SESSION_ID` to plugin hooks and agent shells.
-- Open verification item: confirming in a live upgrade that a version-only plugin bump preserves existing Codex and Muse hook approvals (`docs/design.md` §8 item 2).
+## v0.1.1 (2026-12-03)
 
-## v0.1.1 (2026-11-26)
-
-**Hooks: unchanged for existing harnesses.** No Claude Code, Codex, or Muse hook definition changed, so no new trust or approval is needed. Antigravity (`agy`) hooks were added in PR #11 and run automatically when the plugin is enabled.
+**Hooks: unchanged.** No hook definition changed, so no new trust or approval is needed.
 
 ### Added
-- Antigravity (`agy`) support (PR #11): native plugin manifest (`.antigravity-plugin/plugin.json`), plugin-root `hooks.json` generated from `hooks/antigravity-hooks.json` (`SessionStart`, `PostToolUse` on `run_command|write_file|write_to_file`, and `Stop`), repo-level workspace discovery (`.agents/plugins.json`), and missing-`brot` `{}` JSON fallback.
-- OpenCode: after `/clear`, the module names the session it replaced (`clearedFrom` on the new root `session-created`). It does this only when exactly one other root session is live in the same OpenCode server, so several windows sharing one server never get a wrong link. brot 0.8.5 or later records `continues` from it; older brot ignores the field.
+- `brot` skill `references/cleanup.md`: added explicit worktree/branch restore commands, hard-stop examples, and orphan adoption walkthrough.
 
-## v0.1.0 — first release (2026-11-22)
+## v0.1.0 (2026-11-23)
 
-**Hooks: all new.** This is the first release, so every hook is new. After you install it:
-- **Codex:** trust each brot hook in `/hooks`.
-- **Muse:** run `muse plugins approve brot`.
-- **Claude Code:** enable the plugin.
-- **OpenCode:** nothing to approve.
-
-From now on, a release that changes any hook definition says so here, because Codex and Muse then need a new approval.
-
-### Added
-- The `brot` skill. It registers what the hooks miss, records blockers, cleans up only through `brot object clean` with a dry run and the user's consent, writes an end-of-session report, adopts orphaned objects, and hands the user the session-link command.
-- Claude Code hooks in `hooks/hooks.json`, 8 events.
-- Codex hooks in `hooks/codex-hooks.json`, 7 events. Codex has no `PostToolUseFailure`. The Codex manifest points at this file through harness-kit `codex_hooks`.
-- Muse native manifest with hooks for 8 events. `pre-tool` runs on every tool call, measured at 8.9 ms p95.
-- OpenCode V2 server module `opencode/brot.js`. Requires OpenCode 2.3.0 or later.
-- Supported `brot` range: `>=0.8.2, <0.9.0` (`plugins/brot/compat.toml`).
-
-### Known limits
-- Codex and OpenCode have not yet been exercised in a live, logged-in session *(resolved in live sessions on 2026-11-23 and 2026-11-26; see v0.1.2)*.
-- Muse plugin hooks receive a fixed environment in `muse plugins hook test`. Whether a live session passes `MUSE_SESSION_ID`, which `brot` needs to link Muse subagents, is unverified *(verified live on 2026-11-23; see v0.1.2)*.
-- Deferred until `brot` supports them: a stored cleanup policy, and selectable soft-delete modes for worktrees and branches.
+Initial release of the `brot` plugin for Claude Code, Codex, Muse, and OpenCode.

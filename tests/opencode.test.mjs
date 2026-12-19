@@ -952,3 +952,66 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
     Object.assign(process.env, savedEnv);
   }
 });
+
+test("M3/L2: write pre-stat directory precedence, UTF-8 byte cap, circular payload, and stream fault isolation", async () => {
+  const fsMod = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const p = await freshPlugin("m3-l2-hardening");
+  const tmp = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "brot-oc-m3-"));
+  const dirA = pathMod.join(tmp, "a");
+  const dirB = pathMod.join(tmp, "b");
+  fsMod.mkdirSync(dirA);
+  fsMod.mkdirSync(dirB);
+  // Target exists ONLY in dirB (e.location.directory), NOT in dirA (ctx.location.directory).
+  fsMod.writeFileSync(pathMod.join(dirB, "existing.txt"), "hi\n");
+
+  const savedPostCompact = postCompactStdout;
+  try {
+    calls.length = 0;
+    // Oversized UTF-8 multi-byte context (> 8192 bytes) must truncate cleanly on UTF-8 boundary.
+    const bigEmoji = "😀".repeat(3000); // 12,000 bytes
+    postCompactStdout = JSON.stringify({ context: bigEmoji }) + "\n";
+
+    // Event stream includes a circular payload event followed by a valid compaction event.
+    const circular = { type: "session.execution.succeeded", data: { sessionID: "c-bad" } };
+    circular.self = circular;
+    const ctx = fakeCtx(
+      [
+        circular,
+        { type: "session.compaction.ended", data: { sessionID: "utf8-ses" } },
+        { type: "session.deleted", data: { sessionID: "evict-ses" } },
+      ],
+      { directory: dirA },
+    );
+    await p.setup(ctx);
+    await tick();
+
+    // Stream survived the circular event and processed session.compaction.ended cleanly.
+    const ctxEvent = { sessionID: "utf8-ses", system: [] };
+    ctx.hooks["session.context"](ctxEvent);
+    assert.equal(ctxEvent.system.length, 1);
+    const injected = ctxEvent.system[0].text;
+    assert.ok(Buffer.byteLength(injected, "utf8") <= 8192, "pending context exceeded 8192 UTF-8 bytes");
+    assert.ok(!injected.includes("\uFFFD"), "UTF-8 truncation must not produce replacement chars");
+
+    // Pre-stat uses e.location.directory (dirB) ahead of ctx.location.directory (dirA) (M3).
+    calls.length = 0;
+    const writeEv = {
+      sessionID: "dir-ses",
+      callID: "call-1",
+      tool: "write",
+      location: { directory: dirB },
+      input: { path: "existing.txt" },
+    };
+    await ctx.hooks["tool.execute.before"](writeEv);
+    await ctx.hooks["tool.execute.after"](writeEv);
+    const toolAfter = calls.find((c) => c.argv[3] === "tool-after");
+    assert.ok(toolAfter, "expected tool-after call");
+    assert.equal(toolAfter.payload.existedBefore, true);
+    assert.equal(toolAfter.payload.directory, dirB);
+  } finally {
+    postCompactStdout = savedPostCompact;
+    fsMod.rmSync(tmp, { recursive: true, force: true });
+  }
+});

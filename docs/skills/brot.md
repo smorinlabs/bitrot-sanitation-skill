@@ -4,14 +4,14 @@
 
 ## Thin-wrapper architecture (`brot 0.11+`)
 
-`plugins/brot/skills/brot/SKILL.md` is a thin wrapper (~20 lines) that ships:
+`plugins/brot/skills/brot/SKILL.md` is a thin wrapper (≤25 lines) that ships:
 
-- Harness trigger metadata (`name`, `description`, `metadata.brot-stub: "1"`);
-- The non-negotiable invariant (*never delete a tracked object except through `brot object clean`*);
-- Bootstrap instruction to run `brot skill view` and drill into Layer 2 topics via `brot skill view <topic>` (`registration`, `blockers`, `cleanup`, `degraded-modes`, `end-report`, `rules`, `cloud`);
-- A `--help` fallback if the installed `brot` binary predates `brot skill view`.
+- Harness trigger metadata (`name`, `description`, `metadata.brot-stub: "1"`, `metadata.brot-managed-by: "plugin"`);
+- The non-negotiable invariant (*never delete a tracked object except through `brot object clean`*, with the cloud print-only exception);
+- Bootstrap instruction to run `brot skill view -o table`, check `brot --version -o json` against `../../compat.toml` once per session, and drill into Layer 2 topics via `brot skill view <topic>` (`registration`, `blockers`, `cleanup`, `degraded-modes`, `end-report`, `rules`, `cloud`);
+- Safe failure fallback: if `brot` is missing, stop registering; if `brot skill view -o table` fails (older binary or environment error), permit read-only checks and registration while withholding cleanup, `--force-agent`, and purge until guidance loads or the user explicitly approves a `--dry-run` plan.
 
-All canonical workflow instructions and progressive-disclosure topics live inside the `brot` binary itself. Upgrading `brot` automatically updates what agents see without requiring a plugin release or Codex/Muse re-trust.
+All canonical workflow instructions and progressive-disclosure topics live inside the `brot` binary itself. Upgrading `brot` alone automatically updates what agents see without requiring a plugin release or Codex/Muse re-trust.
 
 ## What it covers (served by `brot skill view` / `brot skill list`)
 
@@ -27,4 +27,4 @@ All canonical workflow instructions and progressive-disclosure topics live insid
 
 | File | Holds |
 |---|---|
-| `SKILL.md` | Thin Layer 0 wrapper (`brot-stub: "1"`), iron law against raw deletes, `brot skill view` entrypoint, and fallback for `brot` < `0.11.0` |
+| `SKILL.md` | Thin Layer 0 plugin wrapper (`brot-stub: "1"`, `brot-managed-by: "plugin"`), iron law against raw deletes, `brot skill view -o table` + `../../compat.toml` bootstrap, and safe failure fallback |

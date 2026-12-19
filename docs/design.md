@@ -41,9 +41,8 @@ plugins/brot/
   hooks/hooks.json                  hand-maintained; Claude Code hooks
   hooks/codex-hooks.json            hand-maintained; Codex hooks
   hooks/antigravity-hooks.json      hand-maintained; Antigravity hooks source
-  opencode/brot.js                  hand-maintained; OpenCode module
-  skills/brot/SKILL.md
-  skills/brot/references/*.md       CV-02 split
+  opencode/brot.js                  hand-maintained; OpenCode module (no CLI ownership header)
+  skills/brot/SKILL.md              thin Layer 0 plugin wrapper (<=25 lines; topics live in brot CLI)
   compat.toml                       supported brot range (DS-03)
 .claude-plugin/marketplace.json     generated
 .agents/plugins/marketplace.json    generated (Codex)
@@ -127,30 +126,36 @@ Rules that keep approvals valid across releases:
 - **Guard (DG-01):** a missing `brot`, failed spawn, or malformed stdout is caught and fails open. Only an explicit `pre-tool` `"deny"` decision from a configured `[guard] mode = "block"` throws into OpenCode.
 - **Install:** copy or symlink the module into `~/.config/opencode/plugins/` (OQ-06). The skill is found through `~/.claude/skills` or `~/.agents/skills` ([D]). Whether OpenCode 2.3.0 honours `.agents/skills` is [U].
 
-## 5. Skill
+## 5. Skill (CV-02, P32 thin-wrapper architecture)
 
-`SKILL.md` holds:
+`plugins/brot/skills/brot/SKILL.md` is a thin Layer 0 wrapper (≤25 lines) carrying:
 
-- the description (CV-03, 300–500 characters, carved against `session-loose-ends`, CV-04);
-- the iron law, "never delete a tracked object except through `brot`";
-- a Red Flags table (CV-07);
-- the workflow: register, record a blocker, check status, clean up, end report, link sessions.
+- the action-scoped description (CV-03, 300–500 characters, carved against `session-loose-ends`, CV-04);
+- ownership metadata (`metadata.brot-stub: "1"` and `metadata.brot-managed-by: "plugin"` so `brot skill install` / `uninstall` never conflate plugin checkouts or Mode C symlinks with CLI-installed stubs);
+- the non-negotiable iron law ("never raw-delete a tracked object; use `brot object clean`, with the cloud print-only exception; register untracked items first");
+- the bootstrap command (`brot skill view -o table`) plus the once-per-session `brot --version -o json` vs. `../../compat.toml` check;
+- a safe failure fallback: if `brot` is missing, tell the user and stop registering; if `brot skill view -o table` fails (older binary or environment error), inspect `brot --version -o json` and `brot --help`, permit read-only checks and registration, and withhold cleanup, `--force-agent`, and `brot quarantine purge` until guidance loads or the user explicitly approves a `--dry-run` plan.
 
-References (CV-02):
+Canonical progressive-disclosure guidance lives inside the `brot` binary (`brot 0.11+`), so pure CLI upgrades keep agent instructions current without plugin releases or Codex/Muse re-trust:
 
-| File | Holds |
+| Surface | Holds |
 |---|---|
-| `registration.md` | What hooks register automatically, and the manual commands |
-| `blockers.md` | How to add, evaluate and resolve blockers |
-| `cleanup.md` | Cleanup policy (`SK-17`), pre-tool guard, plan, modes by type (`SK-21`), restore (`SK-22`), soft risks, hard stops, force rules (`SK-11`), and how to report a delete |
-| `degraded-modes.md` | `brot` missing, version out of range, the DG-06 checks and their fix commands |
-| `harness-claude-code.md`, `harness-codex.md`, `harness-muse.md`, `harness-opencode.md`, `harness-antigravity.md` (currently in repo docs `README.md` and `docs/installation.md`, not bundled inside `plugins/brot/`) | Install, trust/enablement step, verification command (HC-02, HC-10) |
+| `brot skill view -o table` (Layer 1 overview) | Compact live environment snapshot (version, capabilities, `[clean] policy`, soft-delete defaults, `[guard] mode`, DB status, current harness hook status), iron law, Red Flags table (CV-07), first-use hook/capture verification rule, workflow summary, and topic routing table |
+| `brot skill view registration` | What hooks register automatically, trust levels, validation, and manual commands |
+| `brot skill view blockers` | How to add, evaluate, and resolve checked and agent blockers |
+| `brot skill view cleanup` | Cleanup policy (`SK-17`), pre-tool guard, `--dry-run -o json` plans, soft-delete modes by type (`SK-21`), restore (`SK-22`), soft risks, hard stops, force rules (`SK-11`), and honest undo reporting |
+| `brot skill view degraded-modes` | `brot` missing, version out of range, uninitialized/behind DBs, and DG-06 hook diagnostics with fix commands |
+| `brot skill view end-report` | Structured end-of-session report, orphan adoption, and session linking |
+| `brot skill view rules` | Inspecting built-in and custom capture/guard/parse rules (`brot rule list\|view\|explain`) |
+| `brot skill view cloud` | Print-only cloud registration, `--check-command`, and `mark-cleaned` |
+
+Harness setup and install/trust/verification guides remain in repo docs (`README.md` and `docs/installation.md`, not bundled inside `plugins/brot/`).
 
 The skill never uses `--force-agent` unless the user asks for it, and then passes the user's request as `--reason` (OQ-15 (f)).
 
 ## 6. Version compatibility (DS-03)
 
-`plugins/brot/compat.toml` holds `brot = ">=0.9.0, <0.11.0"` (floor 0.9.0 covers Phase 2: post-compact context, stored cleanup policy, selectable soft-delete modes & restore, and the pre-tool raw-delete guard; 0.10 changes wording only and is verified against `brot` 0.10.0). It is the only place the supported range is written down. The skill reads it, runs `brot --version -o json` (checking `version` and `capabilities`), and reports any mismatch with the install command (DG-02). Hooks do not check the range (§1.1).
+`plugins/brot/compat.toml` holds `brot = ">=0.11.0, <0.12.0"` (floor 0.11.0 covers P32's built-in `brot skill` progressive-disclosure guide and plugin-aware setup, advertising `"cli-skill-guide"` and `"skill-setup"` in `brot --version -o json`). It is the only place the supported range is written down. The thin plugin stub directs the agent to compare `brot --version -o json` against `../../compat.toml` once per session and report any mismatch with install instructions (DG-02). Hooks do not check the range (§1.1).
 
 ## 7. Tests
 
@@ -158,8 +163,9 @@ The skill never uses `--force-agent` unless the user asks for it, and then passe
 |---|---|---|
 | Manifests | Each harness accepts the plugin | `claude plugin validate`, `muse plugins validate --json` (zero errors), `agy plugin validate --json ./plugins/brot` (zero errors; warns only on Claude's `hooks/hooks.json`), `harness-kit gen --check` |
 | Hook text | Every command matches the §3.1 table, Antigravity hook structure/sync holds, and the stability check from §3.3 passes | `python3 -I tests/hooks.py` |
+| Thin-wrapper & CLI parity | Validates frontmatter ownership (`brot-stub: "1"`, `brot-managed-by: "plugin"`), full safety invariant, removal of `references/`, `compat.toml` range via `tomllib`, absence of `// brot-managed: v1` in `opencode/brot.js`, and (with `BROT_BIN` or compatible `brot` on `PATH`) full live parity against `brot skill install`, `brot skill view -o table`, and all 7 Layer 2 topics | `python3 -I tests/parity.py` (offline in `check` CI job; live in `corpus-replay` CI job) |
 | Shim replay | Each declared command, run with a payload on stdin and a throwaway `BROT_DB`, records the expected outcome in `brot`'s hook-event record (DEP-13) and (for Antigravity) prints a JSON object on stdout with empty stderr | Fixtures come from `BROT_FIXTURES`, a path to brot's checkout. None are copied into this public repo (CV-09). Without `BROT_FIXTURES`, the test is skipped and says so |
-| OpenCode module | The mappings in §4, against a fake `ctx` | `node --test`, no dependencies (NF-05) |
+| OpenCode module | The mappings in §4, directory precedence, UTF-8 bounds, and corpus replay against a fake `ctx` | `node --test tests/opencode.test.mjs`, no dependencies (NF-05) |
 | Missing `brot` | Every shell-guarded shim exits 0 when `PATH` has no `brot` (empty stdout on Claude Code/Codex; `{}` on Antigravity) | `python3 -I tests/hooks.py` |
 | Skill | Fleet skill checks | `skill-quality` layers 1, 2, 3, 4 against the worktree (CV-01) |
 

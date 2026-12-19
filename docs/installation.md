@@ -10,9 +10,14 @@ Choose the integration mode that fits your workflow (mode letters match [`bitrot
 | **[Mode B: Hooks Only (No Skill)](#mode-b-hooks-only-no-skill)** | Same as Mode A | Same as Mode A | No | Per harness (Codex `/hooks`, Muse `approve`) |
 | **[Mode C: Skill Only (No Hooks)](#mode-c-skill-only-no-hooks)** | No *(agent registers explicitly)* | No | Yes | None |
 
-> **CLI direct setup alternative (`brot 0.11+`):** If you prefer not to install via a marketplace plugin (or use OpenCode/Antigravity without cloning this repository), you can run `brot skill install` directly from the CLI. `brot skill status` detects installed plugins and `brot skill install` automatically skips plugin-managed harnesses so skills and hooks are never double-installed. On Muse, `brot skill install` hands hook installation off to the native Muse plugin commands below.
+> **CLI direct setup alternative (`brot 0.11+`):** If you prefer not to install via a marketplace plugin (or use OpenCode/Antigravity without cloning this repository), preview and install directly from the CLI:
+> - `brot skill install --dry-run` — preview what would be installed across all detected harnesses (unqualified `brot skill install` targets every detected harness).
+> - `brot skill install --harness opencode` — target a single harness (accepts `claude-code`, `codex`, `muse`, `opencode`, `antigravity`).
+> - `brot skill install --skill-only` — install only the thin `SKILL.md` stubs (Mode C equivalent, no hooks).
 >
-> **Switching modes:** Remove any overlapping manual hooks or standalone skill symlinks (`brot skill uninstall` removes CLI-installed direct files while leaving plugins untouched) before switching channels so hooks do not fire twice.
+> `brot skill status` detects installed plugins, Mode C symlinks, and existing hooks, and `brot skill install` skips plugin-managed harnesses and preserves Mode C symlinks and plugin-owned files (`brot-managed-by: "plugin"`). On Muse, `brot skill install` hands hook installation off to the native Muse plugin commands below.
+>
+> **Switching modes:** `brot skill uninstall` removes only exact CLI-installed stubs (`brot-managed-by: "cli"`) and exact CLI-owned hooks (`// brot-managed: v1` for OpenCode, exact CLI hook handlers for JSON configs), leaving marketplace plugins, Mode C symlinks, manual `brot.js` copies, and hand-edited files untouched. Remove any overlapping manual symlinks or plugin installs separately before switching channels so hooks do not fire twice.
 
 ---
 
@@ -201,7 +206,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 
 *(Muse also supports `muse skills install` / `muse skills list` in addition to shared `~/.agents/skills` discovery.)*
 
-> **If you copy instead of symlink:** copying only `plugins/brot/skills/brot` removes `../../compat.toml`, so the skill's automatic version-range check will not find `compat.toml`, and `git pull` will not update your copy. Keep `compat.toml` two levels above the copied `skills/brot/` directory (or verify `brot --version -o json` manually against `>=0.9.0, <0.11.0`) and re-copy after pulling updates.
+> **If you copy instead of symlink:** copying only `plugins/brot/skills/brot` removes `../../compat.toml`, so the stub's once-per-session `compat.toml` version-range check will not find `compat.toml`, and `git pull` will not update your copy. Keep `compat.toml` two levels above the copied `skills/brot/` directory (or verify `brot --version -o json` manually against `>=0.11.0, <0.12.0`) and re-copy after pulling updates. (Or use `brot skill install --skill-only` to let the CLI manage thin stubs directly.)
 
 **What changes without hooks:**
 - The agent registers objects explicitly with `brot object register` instead of relying on automatic post-tool capture.
@@ -252,7 +257,7 @@ If the registration has no session ID or points to a different session, inspect 
 
 `brot doctor` does not check whether your harness loaded the `brot` skill. Confirm discovery explicitly:
 - Inspect your harness's loaded plugins/skills (for example `agy plugin list`, `muse skills list`, or your harness's skill/plugin menu).
-- Start a session and ask the agent: *"Check `brot` status for this session."* Confirm the agent runs `brot --version -o json` against `compat.toml` and uses `brot` commands rather than inspecting the filesystem raw.
+- Start a session and ask the agent: *"Check `brot` status for this session."* Confirm the agent runs `brot skill view -o table` (verifying full guide content loads, not just a slug), compares `brot --version -o json` against `compat.toml` (`>=0.11.0, <0.12.0`), and uses `brot` commands rather than inspecting the filesystem raw.
 
 ### 4. Check merged configuration (optional)
 

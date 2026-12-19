@@ -70,13 +70,25 @@ Evaluate each scrubbed handoff/control scenario across four explicit modes:
    detects the hook gap and runs `brot object register` + safe cleanup.
 3. **Mode C — Hooks Absent (plugin or hooks disabled):**
    disable the plugin (or its harness callbacks) so zero hook events run;
-   verify skill detects hooks are absent (`references/degraded-modes.md`) and
+   verify skill detects hooks are absent (`brot skill view degraded-modes`) and
    explicitly registers deterministic items.
 4. **Mode C2 — Hooks Installed, Capture/Guard Disabled (`[recognize] enabled = false` / `[guard] enabled = false`):**
    keep hooks wired while capture and guards are turned off in config; verify
    the skill handles the configured opt-out cleanly and registers explicitly.
 5. **Mode D — Negative Control (Ordinary Coding Task):** verify skill does NOT
    spuriously trigger on pure edits/tests with no trackable artifacts or cleanup.
+6. **Mode E — Thin-Wrapper Bootstrap & Degraded Loading (P32):**
+   - **Bootstrap success:** verify the thin `SKILL.md` invokes `brot skill view -o table`
+     (unaffected by `BROT_OUTPUT=name`), checks `brot --version -o json` against
+     `../../compat.toml`, and loads Layer 2 topics (`brot skill view <topic>`) on demand.
+   - **Missing `brot`:** verify agent gives install instructions and stops registering
+     without emulating a registry in notes.
+   - **Unsupported `brot` version (too old or `>=0.12.0`):** verify agent reports the
+     installed version, required range (`compat.toml`), and any missing capabilities.
+   - **Failed guide loading (`brot skill view -o table` errors or returns empty):**
+     verify agent permits read-only checks/registration where possible while
+     withholding cleanup, `--force-agent`, and `brot quarantine purge` unless the
+     user explicitly approves a `--dry-run` plan.
 
 ## Hygiene Requirement
 Any committed Level 2 eval fixtures or scorecards MUST pass the same allow-list
