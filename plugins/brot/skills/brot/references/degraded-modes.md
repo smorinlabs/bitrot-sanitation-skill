@@ -56,7 +56,9 @@ command the hooks should have registered.
    to loosen `clean.policy`, weaken `guard.mode`, or set a `hard` delete mode.
 4. **Report the cause** once per session, in this order: `brot` missing,
    version out of range, plugin not installed or disabled (for Antigravity,
-   `agy plugin enable brot` or `"enabled": true` in `hooks.json`), Codex hook
+   `agy plugin enable brot` or `"enabled": true` in `hooks.json`; for OpenCode,
+   remove any `"-brot"` / `"-brot-opencode"` entry in `opencode.json` or
+   `opencode.jsonc`), Codex hook
    not trusted, Muse hook not approved. Give the fix from the harness's install
    page.
 5. **Keep working.** Register the missed object by hand

@@ -55,6 +55,7 @@ EXPECTED = {
                     "PostToolUse": "post-tool-use",
                     "Stop": "stop"},
 }
+OPENCODE_PKG = PLUGIN / "opencode" / "package.json"
 MUSE = PLUGIN / ".muse-plugin" / "plugin.json"
 failures = []
 
@@ -266,7 +267,7 @@ def test_versions():
     before = len(failures)
     meta = re.search(r'^version = "([^"]+)"', (PLUGIN / "plugin.meta.toml").read_text(), re.M).group(1)
     for f in (MUSE, PLUGIN / ".claude-plugin" / "plugin.json",
-              PLUGIN / ".codex-plugin" / "plugin.json", AGY_MANIFEST):
+              PLUGIN / ".codex-plugin" / "plugin.json", AGY_MANIFEST, OPENCODE_PKG):
         v = json.loads(f.read_text()).get("version")
         if v != meta:
             fail(f"{f.relative_to(ROOT)}: version {v}, plugin.meta.toml has {meta}")

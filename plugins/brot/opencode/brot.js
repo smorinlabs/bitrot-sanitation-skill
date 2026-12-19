@@ -1,5 +1,6 @@
 // brot plugin for OpenCode (V2 server plugin, no dependencies).
-// Install: copy or symlink this file into ~/.config/opencode/plugins/.
+// Install: `opencode plugin add 'github:smorinlabs/bitrot-sanitation-skill#main::path:plugins/brot/opencode'`
+// or symlink this package directory (or `brot.js`) into ~/.config/opencode/plugins/.
 // Every handler forwards the object OpenCode gave it to
 // `brot hook opencode <event>` on stdin. Missing brot, spawn failures, and
 // malformed stdout fail open; only an explicit pre-tool guard `"deny"` throws
@@ -7,15 +8,48 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const startedRoots = new Set(); // sessions brot has seen start
 const liveRootsByDir = new Map(); // directory -> Set<sessionID> open in that workspace
 const pendingContext = new Map(); // sessionID -> Array<string> hook text not yet shown
 const writeExistedBefore = new Map(); // callKey -> boolean pre-stat for write tool
+const sessionDirs = new Map(); // sessionID -> last known absolute workspace directory
 
 const MAX_PENDING_ITEMS = 4;
 const MAX_PENDING_BYTES = 8192;
 const MAX_WRITE_STAT_KEYS = 256;
+
+const pluginRoot = (() => {
+  try {
+    return path.dirname(fs.realpathSync(fileURLToPath(import.meta.url)));
+  } catch {
+    try {
+      return path.dirname(fileURLToPath(import.meta.url));
+    } catch {
+      return "";
+    }
+  }
+})();
+
+function spawnEnv() {
+  if (!pluginRoot || process.env.PLUGIN_ROOT) return undefined;
+  return { ...process.env, PLUGIN_ROOT: pluginRoot };
+}
+
+function rememberDir(sessionID, dir) {
+  if (sessionID && typeof dir === "string" && dir.startsWith("/")) {
+    sessionDirs.set(sessionID, dir);
+  }
+}
+
+function sessionDir(sessionID, ctx) {
+  return (
+    (sessionID && sessionDirs.get(sessionID)) ||
+    (ctx && ctx.location && ctx.location.directory) ||
+    undefined
+  );
+}
 
 function dirKey(directory) {
   return typeof directory === "string" && directory ? directory : "__default__";
@@ -54,13 +88,16 @@ function clearedFrom(sessionID, directory) {
 
 async function brot(event, payload, wait) {
   const input = JSON.stringify(payload);
+  const env = spawnEnv();
   try {
     if (globalThis.Bun && typeof globalThis.Bun.spawn === "function") {
-      const p = globalThis.Bun.spawn(["brot", "hook", "opencode", event], {
+      const opts = {
         stdin: "pipe",
         stdout: wait ? "pipe" : "ignore",
         stderr: "ignore",
-      });
+      };
+      if (env) opts.env = env;
+      const p = globalThis.Bun.spawn(["brot", "hook", "opencode", event], opts);
       p.stdin.write(input);
       p.stdin.end();
       if (!wait) {
@@ -73,9 +110,11 @@ async function brot(event, payload, wait) {
     }
     const { spawn } = await import("node:child_process");
     return await new Promise((resolve) => {
-      const p = spawn("brot", ["hook", "opencode", event], {
+      const opts = {
         stdio: ["pipe", wait ? "pipe" : "ignore", "ignore"],
-      });
+      };
+      if (env) opts.env = env;
+      const p = spawn("brot", ["hook", "opencode", event], opts);
       let out = "";
       p.on("error", () => resolve(""));
       if (wait) p.stdout.on("data", (d) => (out += d));
@@ -122,14 +161,16 @@ function parseDecision(out) {
   return null;
 }
 
-// OpenCode does not deliver a root session's own session.created to plugins,
-// so the first sign of a root session starts it.
+// OpenCode does not deliver a root session's own session.created to plugins
+// during one-shot `opencode run --standalone`, so the first sign of a root
+// session starts it.
 async function startRoot(sessionID, directory) {
   if (!sessionID || startedRoots.has(sessionID)) return;
   startedRoots.add(sessionID);
   // Only a delivered session.created can be a /clear (P17 capture); a root
   // first seen through its tool events is counted as live, never linked.
   liveRootsFor(directory).add(sessionID);
+  rememberDir(sessionID, directory);
   const payload = directory
     ? { data: { sessionID }, directory }
     : { data: { sessionID } };
@@ -143,24 +184,35 @@ function writeStatKey(e) {
   return `${sid}\0${cid}\0${p}`;
 }
 
-async function resolveForkParent(ctx, e) {
-  if (e && typeof e.forkedFrom === "string" && e.forkedFrom) return e.forkedFrom;
-  if (e && typeof e.parentID === "string" && e.parentID) return e.parentID;
+async function resolveForkInfo(ctx, e) {
+  let forkedFrom =
+    (e && typeof e.forkedFrom === "string" && e.forkedFrom) ||
+    (e && typeof e.parentID === "string" && e.parentID) ||
+    undefined;
+  let directory = (e && typeof e.directory === "string" && e.directory) || undefined;
   const getter = ctx && ctx.session && typeof ctx.session.get === "function" ? ctx.session.get : null;
-  if (!getter || !e || !e.sessionID) return undefined;
-  try {
-    const info = await getter.call(ctx.session, e.sessionID);
-    const parent =
-      info &&
-      (info.fork_session_id ||
-        info.forkSessionID ||
-        info.forkedFrom ||
-        info.parentID ||
-        (info.data && (info.data.fork_session_id || info.data.forkSessionID || info.data.parentID)));
-    return typeof parent === "string" && parent && parent !== e.sessionID ? parent : undefined;
-  } catch {
-    return undefined;
+  if (getter && e && e.sessionID) {
+    try {
+      const info = await getter.call(ctx.session, { sessionID: e.sessionID });
+      if (!forkedFrom && info) {
+        const parent =
+          (info.fork && info.fork.sessionID) ||
+          info.fork_session_id ||
+          info.forkSessionID ||
+          info.forkedFrom ||
+          info.parentID ||
+          (info.data && (info.data.fork_session_id || info.data.forkSessionID || info.data.parentID));
+        if (typeof parent === "string" && parent && parent !== e.sessionID) {
+          forkedFrom = parent;
+        }
+      }
+      if (!directory && info && info.location && typeof info.location.directory === "string") {
+        directory = info.location.directory;
+      }
+    } catch {}
   }
+  directory = directory || sessionDir(e && e.sessionID, ctx);
+  return { forkedFrom, directory };
 }
 
 export default {
@@ -175,10 +227,12 @@ export default {
           const type = ev && ev.type;
           const evDir =
             (ev && ev.data && ev.data.location && ev.data.location.directory) ||
+            (ev && ev.location && ev.location.directory) ||
             (ev && ev.directory) ||
             (ctx.location && ctx.location.directory);
           if (type === "session.created") {
             const id = ev.data && ev.data.sessionID;
+            rememberDir(id, evDir);
             if (id) startedRoots.add(id);
             const base = evDir && !ev.directory ? { ...ev, directory: evDir } : ev;
             if (ev.data && ev.data.parentID) void brot("session-created", base, false);
@@ -186,8 +240,23 @@ export default {
               const old = clearedFrom(id, evDir);
               keepContext(id, await brot("session-created", old ? { ...base, clearedFrom: old } : base, true));
             }
+          } else if (type === "session.forked") {
+            const id = ev.data && ev.data.sessionID;
+            if (id && !startedRoots.has(id)) {
+              startedRoots.add(id);
+              liveRootsFor(evDir).add(id);
+              rememberDir(id, evDir);
+              const base = evDir && !ev.directory ? { ...ev, directory: evDir } : ev;
+              keepContext(id, await brot("session-forked", base, true));
+            }
           } else if (type === "session.deleted") {
-            if (ev.data && ev.data.sessionID) removeLiveRoot(ev.data.sessionID);
+            const id = ev.data && ev.data.sessionID;
+            if (id) {
+              removeLiveRoot(id);
+              startedRoots.delete(id);
+              pendingContext.delete(id);
+              sessionDirs.delete(id);
+            }
             void brot("session-deleted", ev, false);
           } else if (type === "location.shutdown") {
             const roots = [...liveRootsFor(evDir)];
@@ -197,9 +266,14 @@ export default {
             }
           } else if (type === "session.compaction.ended") {
             const id = ev.data && ev.data.sessionID;
+            rememberDir(id, evDir);
             if (id) keepContext(id, await brot("post-compact", ev, true));
             else void brot("post-compact", ev, false);
-          } else if (typeof type === "string" && type.startsWith("session.execution.") && type !== "session.execution.started") {
+          } else if (
+            typeof type === "string" &&
+            type.startsWith("session.execution.") &&
+            type !== "session.execution.started"
+          ) {
             void brot("execution-ended", ev, false);
           }
         }
@@ -208,7 +282,7 @@ export default {
 
     ctx.tool.hook("execute.before", async (e) => {
       if (!e) return;
-      const directory = (ctx.location && ctx.location.directory) || e.directory;
+      const directory = sessionDir(e.sessionID, ctx) || e.directory;
       if (e.tool === "write") {
         // Pre-stat write target in-process (zero brot spawn) so execute.after
         // can pass a reliable `existedBefore` create-vs-update signal (`C301`).
@@ -256,7 +330,7 @@ export default {
 
     ctx.tool.hook("execute.after", async (e) => {
       if (!e) return;
-      const directory = (ctx.location && ctx.location.directory) || e.directory;
+      const directory = sessionDir(e.sessionID, ctx) || e.directory;
       await startRoot(e.sessionID, directory);
       let payload = directory && !e.directory ? { ...e, directory } : e;
       if (e.tool === "write") {
@@ -273,11 +347,11 @@ export default {
     });
 
     ctx.session.hook("fork", async (e) => {
-      if (!e || !e.sessionID) return;
-      const directory = (ctx.location && ctx.location.directory) || e.directory;
+      if (!e || !e.sessionID || startedRoots.has(e.sessionID)) return;
       startedRoots.add(e.sessionID);
+      const { forkedFrom, directory } = await resolveForkInfo(ctx, e);
       liveRootsFor(directory).add(e.sessionID);
-      const forkedFrom = await resolveForkParent(ctx, e);
+      rememberDir(e.sessionID, directory);
       const payload = { sessionID: e.sessionID };
       if (forkedFrom) payload.forkedFrom = forkedFrom;
       if (directory) payload.directory = directory;

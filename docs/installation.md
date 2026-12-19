@@ -91,20 +91,31 @@ muse plugins approve brot
 
 ### OpenCode
 
-Requires **OpenCode 2.3.0+** (which sets `OPENCODE_SESSION_ID` in agent shells). OpenCode loads plugin modules and skills from its config directories. Clone the repository (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink both:
+Requires **OpenCode 2.3.0+** (which sets `OPENCODE_SESSION_ID` in agent shells; verified on **OpenCode v2.5.1**). Install the packaged `brot-opencode` server plugin via `opencode plugin add`, and symlink the `brot` skill (OpenCode v2.5.1 discovers skills in both `~/.agents/skills` and `~/.config/opencode/skills`):
+
+```sh
+opencode plugin add 'github:smorinlabs/bitrot-sanitation-skill#main::path:plugins/brot/opencode'
+
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+mkdir -p ~/.config/opencode/skills
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
+```
+
+Alternatively, for local development from a checkout without `opencode plugin add`, symlink the plugin package directory (or `brot.js` directly) into `~/.config/opencode/plugins/`:
 
 ```sh
 CLONE_DIR="$PWD/bitrot-sanitation-skill"
 git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 mkdir -p ~/.config/opencode/plugins ~/.config/opencode/skills
-ln -s "$CLONE_DIR/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
+ln -s "$CLONE_DIR/plugins/brot/opencode" ~/.config/opencode/plugins/brot
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
-- **Consent:** none (plugin modules load as code).
-- **Upgrade (Mode A):** `git -C "$CLONE_DIR" pull` (symlinks pick up updated `opencode/brot.js` and `skills/brot` automatically).
-- **Verify:** run the [three verification checks](#verifying-your-setup) below. In `brot doctor`, `opencode` shows as declared with recent events once a session runs.
-- **Uninstall (Mode A):** remove both symlinks (`~/.config/opencode/plugins/brot.js` and `~/.config/opencode/skills/brot`).
+- **Consent:** none (plugin modules load as code). To temporarily disable the plugin without uninstalling it, add `"-brot"` (or `"-brot-opencode"`) to `"plugins"` in `~/.config/opencode/opencode.json` / `opencode.jsonc`; `brot doctor` detects negative entries and reports `not-trusted`.
+- **Upgrade (Mode A):** `opencode plugin update brot-opencode` (or `git -C "$CLONE_DIR" pull` for symlinked installs) and `git -C "$CLONE_DIR" pull` for the skill symlink.
+- **Verify:** run the [three verification checks](#verifying-your-setup) below. In `brot doctor`, `opencode` shows as declared (with `brot-opencode` and its `package.json` version once cached/symlinked) and firing with recent events once a session runs.
+- **Uninstall (Mode A):** `opencode plugin remove brot-opencode` (or remove the `~/.config/opencode/plugins/brot` symlink) and remove `~/.config/opencode/skills/brot`.
 
 ### Antigravity
 
@@ -143,14 +154,18 @@ Wire only the hook definitions for your harness:
   - *Upgrade / Uninstall:* re-merge updated hook JSON if a release notes a hook change; remove the `brot` entries from `settings.json` to uninstall.
 - **Codex:** merge the `hooks` object from [`plugins/brot/hooks/codex-hooks.json`](../plugins/brot/hooks/codex-hooks.json) into `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), then open `/hooks` in Codex to trust each hook.
   - *Upgrade / Uninstall:* re-merge updated hook JSON and re-trust in `/hooks` if hooks change; remove the `brot` entries from `hooks.json` to uninstall.
-- **OpenCode:** clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the plugin module (skip `skills/brot`):
+- **OpenCode:** install only the plugin package (skip `skills/brot`):
+  ```sh
+  opencode plugin add 'github:smorinlabs/bitrot-sanitation-skill#main::path:plugins/brot/opencode'
+  ```
+  Or, from a local checkout, symlink only the plugin package directory:
   ```sh
   CLONE_DIR="$PWD/bitrot-sanitation-skill"
   git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
   mkdir -p ~/.config/opencode/plugins
-  ln -s "$CLONE_DIR/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
+  ln -s "$CLONE_DIR/plugins/brot/opencode" ~/.config/opencode/plugins/brot
   ```
-  - *Upgrade / Uninstall:* `git -C "$CLONE_DIR" pull` to upgrade; remove `~/.config/opencode/plugins/brot.js` to uninstall.
+  - *Upgrade / Uninstall:* `opencode plugin update brot-opencode` / `opencode plugin remove brot-opencode` (or `git -C "$CLONE_DIR" pull` / remove `~/.config/opencode/plugins/brot` for symlinked installs).
 - **Antigravity:** requires Antigravity `>= 1.5.32` for `v0.2.0+`'s `PreToolUse` hook (older `<= 1.5.24` processes treat `{}` as deny; restart into `1.5.32+`). Merge the `"brot"` hook group from [`plugins/brot/hooks.json`](../plugins/brot/hooks.json) into `~/.gemini/config/hooks.json` (global) or `<repo>/.agents/hooks.json` (workspace).
   - *Upgrade / Uninstall:* re-merge updated hook JSON if hooks change; remove the `"brot"` group from `hooks.json` to uninstall.
 - **Muse:** Muse loads verified hooks from native plugin manifests. Create a local plugin directory containing `.muse-plugin/plugin.json` with `capabilities.hooks` copied from [`plugins/brot/.muse-plugin/plugin.json`](../plugins/brot/.muse-plugin/plugin.json) (omitting `capabilities.skills`), then install and approve it:
@@ -180,7 +195,7 @@ git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 Then run only the snippet(s) for the harness(es) you use:
 
 ```sh
-# Shared Agent Skills dir (Antigravity, Codex, Muse, and tools reading ~/.agents/skills)
+# Shared Agent Skills dir (Antigravity, Codex, Muse, OpenCode v2.5.1+, and tools reading ~/.agents/skills)
 mkdir -p ~/.agents/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 ```
@@ -192,7 +207,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.claude/skills/brot
 ```
 
 ```sh
-# OpenCode
+# OpenCode (alternative OpenCode-specific skills directory)
 mkdir -p ~/.config/opencode/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
