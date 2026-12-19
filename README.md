@@ -188,13 +188,19 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 # Or symlink into ~/.borg1/skills/brot (Borg One's highest-precedence user skills dir).
 ```
 
-Then merge the `[[hooks.*]]` tables from [`plugins/brot/hooks/borg1-hooks.toml`](plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded—or into `<repo>/.borg1/config.toml` for a trusted repository):
+Then merge the four `[[hooks.*]]` tables from [`plugins/brot/hooks/borg1-hooks.toml`](plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded—or into `<repo>/.borg1/config.toml` for a trusted repository). If `~/.borg1/config.toml` does not exist yet, copy the snippet directly:
 
 ```sh
-(printf '\n'; cat "$CLONE_DIR/plugins/brot/hooks/borg1-hooks.toml") >> ~/.borg1/config.toml
+if [ ! -e ~/.borg1/config.toml ]; then
+  cp "$CLONE_DIR/plugins/brot/hooks/borg1-hooks.toml" ~/.borg1/config.toml
+fi
 ```
 
-*(If `~/.borg1/config.toml` already contains `brot-*` hook tables, replace them rather than appending duplicates so hook `name`s stay unique.)*
+If `~/.borg1/config.toml` already exists, **merge** the four `brot-*` hook entries into your existing `[hooks]` / `[[hooks.*]]` arrays rather than appending blindly (replacing any existing `brot-*` entries so hook `name`s stay unique). In TOML, `[[hooks.<Event>]]` cannot extend an existing inline table (`hooks = { ... }`) or inline event array (`[hooks]` with `SessionStart = [...]`)—merge the entries into those existing arrays or convert them to `[[hooks.<Event>]]` array-of-tables first, then verify the file parses cleanly:
+
+```sh
+python3 -c 'import pathlib, tomllib; tomllib.loads(pathlib.Path("~/.borg1/config.toml").expanduser().read_text())'
+```
 
 #### Mode B: Hooks Only (No Skill)
 
@@ -242,7 +248,7 @@ mkdir -p ~/.config/opencode/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
-*(For Agent Skills clients outside the 6 recognized harnesses, set a stable `BROT_SESSION=other:<session-id>` so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
+*(For Agent Skills clients outside the 6 recognized harnesses—and for Borg One on `brot <= 0.10.0`, which is in `compat.toml`'s range but does not yet read `BORG1_SESSION_ID`—set a stable `BROT_SESSION=other:<session-id>` (e.g., `BROT_SESSION="other:$BORG1_SESSION_ID"`) so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
 
 ### 3. Verify
 
@@ -263,7 +269,7 @@ Upgrading the **`brot` CLI binary alone** requires **zero** hook re-approval on 
 | **Muse** | `muse plugins remove brot` | `muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot` |
 | **OpenCode** | `opencode plugin remove brot-opencode` (or remove `~/.config/opencode/plugins/brot` symlink) and remove `~/.config/opencode/skills/brot` | `opencode plugin update brot-opencode` and `git -C "$CLONE_DIR" pull` |
 | **Antigravity** | `agy plugin uninstall brot` | `git -C "$CLONE_DIR" pull && agy plugin install "$CLONE_DIR/plugins/brot"` *(requires Antigravity `>= 1.5.32`; restart older `<= 1.5.24` sessions)* |
-| **Borg One (`borg1`)** | Remove the `brot-*` `[[hooks.*]]` tables from `~/.borg1/config.toml` and remove the `~/.agents/skills/brot` (or `~/.borg1/skills/brot`) symlink | `git -C "$CLONE_DIR" pull` (re-merge `plugins/brot/hooks/borg1-hooks.toml` only if release notes flag a hook change) |
+| **Borg One (`borg1`)** | Remove the `brot-*` hook entries from `~/.borg1/config.toml` (and any `<repo>/.borg1/config.toml` where project hooks were added) and remove the `~/.agents/skills/brot` (or `~/.borg1/skills/brot`) symlink | `git -C "$CLONE_DIR" pull` (re-merge `plugins/brot/hooks/borg1-hooks.toml` only if release notes flag a hook change) |
 
 For **Mode B (Hooks only)** and **Mode C (Skill only)** upgrade/uninstall steps—and full Codex/Muse hash-invalidation notes—see **[`docs/installation.md`](docs/installation.md)**. *(Do not use the Mode A Muse marketplace command on a Mode B local hooks-only bundle unless you intend to switch to Hooks + Skill.)*
 

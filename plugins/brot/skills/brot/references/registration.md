@@ -20,7 +20,10 @@ register those files by hand when they matter.
 Explicit `brot` commands in the agent shell attribute automatically to the
 current session through each harness's environment variable
 (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`,
-`OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, or `BORG1_SESSION_ID`).
+`OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, or `BORG1_SESSION_ID` on
+`brot` builds with native `borg1` support, post-`0.10.0`; on `brot <= 0.10.0` in
+Borg One, set `BROT_SESSION="other:$BORG1_SESSION_ID"` or pass
+`--session other:<id>`).
 
 A hook registration is marked "needs validation" until someone confirms it
 (`brot object validate <obj>`). `brot blocker list` (JSON `needs_validation[]`) labels these objects. Recognize

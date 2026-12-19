@@ -140,7 +140,7 @@ agy plugin install "$CLONE_DIR/plugins/brot"
 
 Requires a `brot` build with native `borg1` harness support (post-`0.10.0`; `brot` versions through `0.10.0` do not yet recognize `brot hook borg1`). Borg One discovers Agent Skills from `~/.borg1/skills/` (precedence #1) and `~/.agents/skills/` (precedence #2, enabled by default via `[skills] include_agents_dir = true`), and loads hooks from `~/.borg1/config.toml` (user hooks) and `<repo>/.borg1/config.toml` (project hooks).
 
-Clone the repository (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path), symlink the skill, and merge [`plugins/brot/hooks/borg1-hooks.toml`](../plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml`:
+Clone the repository (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path), symlink the skill, and merge [`plugins/brot/hooks/borg1-hooks.toml`](../plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded—or into `<repo>/.borg1/config.toml` for a trusted repository):
 
 ```sh
 CLONE_DIR="$PWD/bitrot-sanitation-skill"
@@ -149,16 +149,22 @@ mkdir -p ~/.agents/skills ~/.borg1
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 # Or symlink into ~/.borg1/skills/brot (Borg One's highest-precedence user skills dir).
 
-# Merge the four [[hooks.*]] tables into your user config (always loaded):
-(printf '\n'; cat "$CLONE_DIR/plugins/brot/hooks/borg1-hooks.toml") >> ~/.borg1/config.toml
+# If ~/.borg1/config.toml does not exist yet, copy the snippet directly:
+if [ ! -e ~/.borg1/config.toml ]; then
+  cp "$CLONE_DIR/plugins/brot/hooks/borg1-hooks.toml" ~/.borg1/config.toml
+fi
 ```
 
-*(If `~/.borg1/config.toml` already has `brot-*` hook tables, replace them in place instead of appending duplicates so hook `name`s remain unique.)*
+If `~/.borg1/config.toml` (or `<repo>/.borg1/config.toml`) already exists, **merge** the four `brot-*` hook entries from `plugins/brot/hooks/borg1-hooks.toml` into your existing hook arrays instead of appending blindly (replacing any existing `brot-*` entries in place so hook `name`s remain unique). Because TOML forbids extending an existing inline table (`hooks = { ... }`) or inline event array (`[hooks]` with `SessionStart = [...]`) with `[[hooks.<Event>]]`, merge into those existing arrays or convert them to `[[hooks.<Event>]]` array-of-tables first, then validate the resulting TOML (Python 3.11+):
+
+```sh
+python3 -c 'import pathlib, tomllib; tomllib.loads(pathlib.Path("~/.borg1/config.toml").expanduser().read_text())'
+```
 
 - **Consent / Trust:** user hooks in `~/.borg1/config.toml` load automatically with no per-hook approval step. Project hooks placed in `<repo>/.borg1/config.toml` load only after trusting the repository (`borg1 trust allow` or `/trust on`, recorded in `~/.borg1/trust.toml`).
 - **Upgrade (Mode A):** `git -C "$CLONE_DIR" pull` updates the symlinked skill automatically; re-merge `plugins/brot/hooks/borg1-hooks.toml` only when release notes flag a hook change. Upgrading the `brot` CLI binary alone requires no config edits.
 - **Verify:** run the [three verification checks](#verifying-your-setup) below—confirm `borg1 skills list` (or `/skills` in the TUI) lists `brot` (you can also run `borg1 skills validate "$CLONE_DIR/plugins/brot/skills/brot"`), `brot doctor` reports `borg1` as declared with recent events once a session starts, and the shell attribution probe attributes to your session via `BORG1_SESSION_ID` (exported in both `Bash` and `Monitor`).
-- **Uninstall (Mode A):** remove the four `brot-*` `[[hooks.*]]` tables from `~/.borg1/config.toml` and remove the `~/.agents/skills/brot` (or `~/.borg1/skills/brot`) symlink.
+- **Uninstall (Mode A):** remove the four `brot-*` hook entries from `~/.borg1/config.toml` (and from any `<repo>/.borg1/config.toml` where you added project hooks) and remove the `~/.agents/skills/brot` (or `~/.borg1/skills/brot`) symlink.
 
 ---
 
@@ -193,7 +199,7 @@ Wire only the hook definitions for your harness:
 - **Antigravity:** requires Antigravity `>= 1.5.32` for `v0.2.0+`'s `PreToolUse` hook (older `<= 1.5.24` processes treat `{}` as deny; restart into `1.5.32+`). Merge the `"brot"` hook group from [`plugins/brot/hooks.json`](../plugins/brot/hooks.json) into `~/.gemini/config/hooks.json` (global) or `<repo>/.agents/hooks.json` (workspace).
   - *Upgrade / Uninstall:* re-merge updated hook JSON if hooks change; remove the `"brot"` group from `hooks.json` to uninstall.
 - **Borg One (`borg1`):** merge the `[[hooks.*]]` tables from [`plugins/brot/hooks/borg1-hooks.toml`](../plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded) or `<repo>/.borg1/config.toml` (project hooks, loaded when the repo is trusted via `borg1 trust allow` or `/trust on`). Requires a `brot` build with native `borg1` support (post-`0.10.0`).
-  - *Upgrade / Uninstall:* re-merge `plugins/brot/hooks/borg1-hooks.toml` if a release notes a hook change; remove the `brot-*` `[[hooks.*]]` tables from `config.toml` to uninstall.
+  - *Upgrade / Uninstall:* re-merge `plugins/brot/hooks/borg1-hooks.toml` if a release notes a hook change (merging into existing inline hook arrays rather than blindly appending `[[hooks.*]]`); remove the `brot-*` hook entries from `~/.borg1/config.toml` (and any `<repo>/.borg1/config.toml` where project hooks were added) to uninstall.
 - **Muse:** Muse loads verified hooks from native plugin manifests. Create a local plugin directory containing `.muse-plugin/plugin.json` with `capabilities.hooks` copied from [`plugins/brot/.muse-plugin/plugin.json`](../plugins/brot/.muse-plugin/plugin.json) (omitting `capabilities.skills`), then install and approve it:
   ```sh
   muse plugins install ./path/to/brot-hooks-only
@@ -252,7 +258,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 - The agent registers objects explicitly with `brot object register` instead of relying on automatic post-tool capture.
 - Session-start / `post-compact` context injection and the `[guard]` pre-tool raw-delete guard do not run.
 - `brot doctor` reports no hooks declared for the harness (expected in skill-only mode).
-- **Session attribution on unsupported harnesses:** `brot` automatically reads session IDs from the six recognized harnesses (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `BORG1_SESSION_ID`). If you use another Agent Skills client without one of those variables, set a stable `BROT_SESSION=other:<session-id>` (or pass `--session other:<session-id>`) so non-interactive registrations do not record as `unattributed`.
+- **Session attribution on unsupported harnesses (and `brot <= 0.10.0` on Borg One):** `brot` automatically reads session IDs from the six recognized harnesses (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, and — on `brot` builds with native `borg1` support, post-`0.10.0` — `BORG1_SESSION_ID`). Because `brot` `0.10.0` is within `compat.toml`'s current supported range (`>=0.9.0, <0.11.0`) but does not yet read `BORG1_SESSION_ID`, Borg One users on `brot <= 0.10.0` (as well as users of other Agent Skills clients without a recognized variable) should set a stable `BROT_SESSION=other:<session-id>` (for example `BROT_SESSION="other:$BORG1_SESSION_ID"`, or pass `--session other:<session-id>`) so non-interactive registrations do not record as `unattributed`.
 - Run `brot doctor --discover` periodically to spot unregistered worktrees or branches near tracked repos.
 
 - **Upgrade (Mode C):** `git -C "$CLONE_DIR" pull` (for symlinked installs; re-copy for copied installs).
