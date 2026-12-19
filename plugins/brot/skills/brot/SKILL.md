@@ -13,10 +13,12 @@ distinct jobs:
   (`brot hook <harness> <event>` across Claude Code, Codex, Muse, OpenCode, and
   Antigravity) auto-capture supported creations as `needs_validation`
   (`C101`–`C401` plus user-defined `UC001`–`UC999`), non-blockingly auto-close
-  already-tracked objects when a delete/close/merge command succeeds
+  already-tracked objects when a delete/close/merge command succeeds on
+  installations reporting the `auto-close-capture` capability
   (`X101`–`X305` plus user-defined `UX001`–`UX999`, enabled by default under
   `[close]` even when `[guard]` is off, recording out-of-band bypasses on
-  `keep`/`blocked`/`cleaning`/`quarantined`), optionally warn or block raw
+  `keep`/`blocked`/`cleaning`/`quarantined`; without `auto-close-capture`,
+  external deletions leave stale records), optionally warn or block raw
   deletes targeting tracked or denied items (`G101`–`G306` plus user-defined
   `UG001`–`UG999`, configurable per rule or disabled globally with
   `[guard] enabled = false`), and keep session/subagent lineage and

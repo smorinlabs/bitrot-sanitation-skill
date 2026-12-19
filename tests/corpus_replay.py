@@ -830,8 +830,9 @@ def _native_payload(
                 "cwd": cwd,
                 "tool_name": "mcp__codex_apps__github_update_pull_request",
                 "tool_input": {
-                    "repository_full_name": f'{step["owner"]}/{step["repo"]}',
-                    "pr_number": step["number"],
+                    "owner": step["owner"],
+                    "repo": step["repo"],
+                    "pull_number": step["number"],
                     "state": step.get("state", "closed"),
                 },
             }).encode(),

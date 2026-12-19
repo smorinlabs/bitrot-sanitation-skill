@@ -41,8 +41,10 @@ deletes (`rm`, `rmdir`, `unlink`, `git worktree remove`, `git branch -d/-D`,
 `gh pr close`, etc.) targeting tracked objects or deny-listed paths and either
 warns or blocks the tool call, pointing to `brot object clean <ids>`.
 
-Independently of `[guard]`, **`[close]`** (`enabled = true` by default;
-`user`/`system`-only) runs on `PostToolUse` and never blocks execution. When a
+Independently of `[guard]`, on installations reporting the `auto-close-capture`
+capability in `brot --version -o json`, **`[close]`** (`enabled = true` by
+default; `user`/`system`-only) runs on `PostToolUse` and never blocks
+execution (without that capability, external deletions leave stale records). When a
 recognized delete, close, or merge tool call succeeds (`X101`–`X305` plus
 user-defined `UX001`–`UX999`, including plain `gh pr merge` without
 `--delete-branch`, excluding queued `--auto`/`--merge-queue` merges), `brot`
