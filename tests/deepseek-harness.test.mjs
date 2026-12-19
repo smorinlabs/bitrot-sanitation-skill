@@ -722,7 +722,8 @@ test("end-to-end replay against real brot binary (when BROT_FIXTURES is set)", a
     assert.equal(dsh.trust, "not-applicable");
     assert.ok(dsh.events >= 3, `expected >= 3 events, got ${dsh.events}`);
     assert.equal(dsh.errors, 0);
-    assert.equal(dsh.plugin_version, "0.3.0");
+    const expectedVersion = JSON.parse(readFileSync(join(PLUGIN_DIR, "package.json"), "utf8")).version;
+    assert.equal(dsh.plugin_version, expectedVersion);
     harness.dispose();
   } finally {
     for (const [k, v] of Object.entries(savedEnv)) {
