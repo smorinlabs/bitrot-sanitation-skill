@@ -24,7 +24,7 @@ user to run `brot doctor --fix`.
 Read the range from `../../../compat.toml` and check `brot --version -o json`,
 which reports `version`, `schema_version`, and `capabilities`
 (`post-compact-context`, `cleanup-policy`, `soft-delete-modes`,
-`pre-tool-guard`, `rule-registry`, `custom-rules`). Report the installed
+`pre-tool-guard`, `rule-registry`, `custom-rules`, `auto-close-capture`). Report the installed
 version, reported capabilities, and required range, then continue. Commands or
 flags this skill uses may behave differently outside the range.
 

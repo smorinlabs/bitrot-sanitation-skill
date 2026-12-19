@@ -12,8 +12,12 @@ distinct jobs:
 - **What hooks do (deterministic background plumbing):** Thin harness callbacks
   (`brot hook <harness> <event>` across Claude Code, Codex, Muse, OpenCode, and
   Antigravity) auto-capture supported creations as `needs_validation`
-  (`C101`–`C401` plus user-defined `UC001`–`UC999`), optionally warn or block
-  raw deletes targeting tracked or denied items (`G101`–`G306` plus user-defined
+  (`C101`–`C401` plus user-defined `UC001`–`UC999`), non-blockingly auto-close
+  already-tracked objects when a delete/close/merge command succeeds
+  (`X101`–`X305` plus user-defined `UX001`–`UX999`, enabled by default under
+  `[close]` even when `[guard]` is off, recording out-of-band bypasses on
+  `keep`/`blocked`/`cleaning`/`quarantined`), optionally warn or block raw
+  deletes targeting tracked or denied items (`G101`–`G306` plus user-defined
   `UG001`–`UG999`, configurable per rule or disabled globally with
   `[guard] enabled = false`), and keep session/subagent lineage and
   post-compaction reminders alive. Hooks never delete anything and skip dynamic,
@@ -38,12 +42,13 @@ distinct jobs:
 1. Run `brot --version -o json`. Missing → tell the user `brot` is not
    installed, give the install command from `references/degraded-modes.md`, and
    stop registering. Do not keep a registry in notes or files.
-2. Compare `version` with the range in `../../compat.toml` and note reported
+2. Compare `version` with the range in `../../compat.toml` and check reported
    `capabilities` (`post-compact-context`, `cleanup-policy`,
-   `soft-delete-modes`, `pre-tool-guard` on all supported versions; plus
-   `rule-registry` and `custom-rules` on `brot 0.10+`). Out of range or missing
-   an expected capability for that version → report the installed version,
-   range, and capabilities, then continue.
+   `soft-delete-modes`, `pre-tool-guard`, plus newer optional capabilities
+   `rule-registry`, `custom-rules`, and `auto-close-capture`). Gate each
+   workflow below on the reported capability rather than version numbers alone.
+   Out of range or missing an expected capability → report the installed
+   version, range, and capabilities, then continue.
 3. Check that hooks are running (`references/degraded-modes.md`, "Are hooks
    running?"). Report a problem once per session per cause.
 
@@ -55,7 +60,8 @@ distinct jobs:
 | Say what must happen before it can go | `brot blocker add <obj> --condition … --ref …` or `--text …` | `references/blockers.md` |
 | See what is outstanding | `brot object list`, `brot object view <obj>` | `references/registration.md` |
 | Check cleanup policy, delete modes, or guard | `brot config view --show-origin -o json`, `brot config validate -o json` | `references/cleanup.md` |
-| Inspect or explain hook capture/guard rules *(brot 0.10+)* | `brot rule list`, `brot rule view <code\|name>`, `brot rule explain "<cmd>"` *(on 0.9.x, use `brot config view --show-origin`)* | `brot rule --help` |
+| Inspect or explain hook capture/close/guard rules *(requires `rule-registry` capability)* | `brot rule list`, `brot rule list --family close`, `brot rule view <code\|full-id>`, `brot rule explain "<cmd>"` *(otherwise use `brot config view --show-origin`)* | `brot rule --help` |
+| Audit out-of-band bypasses or unverified auto-closes *(requires `auto-close-capture` capability)* | `brot object list --bypassed`, `brot object list --unverified-close` | `references/cleanup.md` |
 | Clean up | `brot object clean <obj> --dry-run` first, follow `[clean] policy`, then clean | `references/cleanup.md` |
 | Restore a soft-deleted object | `brot object restore <obj>` | `references/cleanup.md` |
 | Take over a dead session's objects | `brot object adopt <obj>` or `brot session adopt <session>` | `references/cleanup.md` |
@@ -65,7 +71,7 @@ distinct jobs:
 ## Cleanup rules
 
 - Always check effective configuration (`brot config view --show-origin -o json`)
-  and run `brot object clean <obj> --dry-run` (or `-o json`) first. Read
+  and run `brot object clean <obj> --dry-run` (or `brot object clean <obj> --dry-run -o json`) first. Read
   `effective_policy`, `risk_class` (`low`, `soft-risk`, `hard-stop`), `mode`,
   `restore_command`, and every refusal.
 - **Follow the stored `[clean] policy`** (`confirm-each` < `confirm-batch` <
@@ -108,7 +114,7 @@ many quarantined items and archived worktrees are waiting to be purged
 
 | Thought | Reality |
 |---|---|
-| "It's a scratch file, `rm` is fine" | If `brot` tracks it, `rm` leaves a stale record, skips checks, and triggers `[guard]` when enabled. Clean it through `brot`. |
+| "It's a scratch file, `rm` is fine" | If `brot` tracks it, raw `rm` skips safety checks (unpushed/dirty/blocker protection), triggers `[guard]` when enabled, and records a bypass or leaves stale state if capture misses it. Clean it through `brot`. |
 | "The hook will have registered it" | Hooks fail silently. Check (`references/degraded-modes.md`) and register by hand when they missed it. |
 | "The dry run looks fine, pass `--on-behalf-of user --yes`" | Check `effective_policy` and `risk_class`. Only explicit user confirmation authorizes `--on-behalf-of user --yes`. |
 | "A hard stop, but I know it's safe — `--force-agent`" | Hard stops cannot be bypassed under any policy, and `--force-agent` requires the user's explicit request with their words as `--reason`. |

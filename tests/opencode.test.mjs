@@ -411,6 +411,10 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
       } else if (kind === "remove-path") {
         const p = resolveContained(root, op.path, vars);
         fs.rmSync(p, { recursive: true, force: true });
+      } else if (kind === "remove-worktree") {
+        mustGit(resolveContained(root, op.repo, vars), ["worktree", "remove", "--force", resolveContained(root, op.path, vars)]);
+      } else if (kind === "prune-worktree") {
+        mustGit(resolveContained(root, op.repo, vars), ["worktree", "prune"]);
       } else {
         throw new Error(`unsupported fixture op: ${kind}`);
       }
@@ -441,6 +445,24 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
     if (cfg.guard_rules && Object.keys(cfg.guard_rules).length) {
       lines.push("", "[guard.rules]");
       for (const [k, v] of Object.entries(cfg.guard_rules)) lines.push(`${JSON.stringify(k)} = ${JSON.stringify(v)}`);
+    }
+    if (
+      "close_enabled" in cfg ||
+      (cfg.close_custom_rules && cfg.close_custom_rules.length) ||
+      (cfg.close_rules && Object.keys(cfg.close_rules).length)
+    ) {
+      lines.push("", "[close]");
+      if ("close_enabled" in cfg) {
+        lines.push(`enabled = ${cfg.close_enabled === false ? "false" : "true"}`);
+      }
+      for (const cr of cfg.close_custom_rules || []) {
+        lines.push("", "[[close.custom-rules]]");
+        for (const [k, v] of Object.entries(cr)) lines.push(`${k} = ${tomlVal(v, vars)}`);
+      }
+      if (cfg.close_rules && Object.keys(cfg.close_rules).length) {
+        lines.push("", "[close.rules]");
+        for (const [k, v] of Object.entries(cfg.close_rules)) lines.push(`${JSON.stringify(k)} = ${JSON.stringify(v)}`);
+      }
     }
     lines.push("", "[recognize]", `enabled = ${cfg.recognize_enabled === false ? "false" : "true"}`);
     if (cfg.recognize_file_exclude_prefixes?.length) {
@@ -777,6 +799,9 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
             if (!runPre && step.fixture_ops) applyFixtureOps(root, step.fixture_ops, vars);
             const beforeObjs = queryObjects(db);
             const beforeEv = maxEventId(db);
+            const beforeAction = queryDb(db, (d) =>
+              Number(d.prepare("SELECT COALESCE(MAX(id), 0) AS m FROM action_log").get().m),
+            );
             const sid = step.subagent_id || sessionIds[activeAlias];
             const failed = Boolean(step.failed);
             const stdoutStr = expand(step.stdout || "", vars);
@@ -827,6 +852,38 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
             } else if (expect.zero_new_objects) {
               assert.equal(added.length, 0, `${label}: expected 0 new objects, got ${JSON.stringify(added)}`);
             }
+            for (const item of expect.objects_closed || []) {
+              const oid = Number(findObjId(item.spec).replace("obj_", ""));
+              const row = queryDb(db, (d) =>
+                d.prepare("SELECT status, close_verified, close_rule, close_prior_status, close_bypass FROM objects WHERE id = ?").get(oid),
+              );
+              assert.equal(row.status, "cleaned", `${label}: closed status for ${item.spec}`);
+              assert.equal(row.close_verified, item.verified, `${label}: close_verified for ${item.spec}`);
+              assert.equal(row.close_rule, item.rule_code, `${label}: close_rule for ${item.spec}`);
+              if (item.prior_status !== undefined) {
+                assert.equal(row.close_prior_status, item.prior_status, `${label}: close_prior_status for ${item.spec}`);
+              }
+              if (item.bypass !== undefined) {
+                assert.equal(Boolean(row.close_bypass), Boolean(item.bypass), `${label}: close_bypass for ${item.spec}`);
+              }
+              const newDetails = queryDb(db, (d) =>
+                d.prepare("SELECT detail FROM action_log WHERE id > ? AND object_id = ? AND action = 'clean-hook'").all(beforeAction, oid),
+              );
+              const matchedRule = newDetails.some((r) => {
+                try {
+                  return JSON.parse(r.detail)?.rule_code === item.rule_code;
+                } catch {
+                  return false;
+                }
+              });
+              assert.ok(matchedRule, `${label}: missing new clean-hook action_log (${item.rule_code}) for ${item.spec}`);
+            }
+            for (const [spec, wantSt] of Object.entries(expect.objects_still_status || {})) {
+              const oid = Number(findObjId(spec).replace("obj_", ""));
+              const row = queryDb(db, (d) => d.prepare("SELECT status, close_rule FROM objects WHERE id = ?").get(oid));
+              assert.equal(row.status, wantSt, `${label}: still status for ${spec}`);
+              assert.equal(row.close_rule, null, `${label}: close_rule should be null for ${spec}`);
+            }
           } else if (step.kind === "location-shutdown") {
             const sid = sessionIds[activeAlias];
             const before = maxEventId(db);
@@ -854,6 +911,9 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
             if (step.fixture_ops) applyFixtureOps(root, step.fixture_ops, vars);
             const beforeObjs = queryObjects(db);
             const beforeEv = maxEventId(db);
+            const beforeAction = queryDb(db, (d) =>
+              Number(d.prepare("SELECT COALESCE(MAX(id), 0) AS m FROM action_log").get().m),
+            );
             await ctx.hooks["tool.execute.after"]({
               sessionID: sid,
               callID: callId,
@@ -895,6 +955,13 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
             }
             if (expect.error_code) {
               assert.ok(combined.includes(expect.error_code), `${label}: missing ${expect.error_code}\n${combined}`);
+            }
+            const stdoutText = res.stdout.toString();
+            for (const needle of expect.stdout_contains || []) {
+              assert.ok(stdoutText.includes(needle), `${label}: stdout missing ${needle}\n${stdoutText}`);
+            }
+            for (const needle of expect.stdout_not_contains || []) {
+              assert.ok(!stdoutText.includes(needle), `${label}: stdout unexpectedly contained ${needle}\n${stdoutText}`);
             }
             for (const spec of expect.needs_validation_cleared || []) {
               const oid = Number(findObjId(spec).replace("obj_", ""));
@@ -942,7 +1009,7 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
       }
     }
     assert.equal(scenariosRun, expectedOpencode, `expected all ${expectedOpencode} OpenCode scenarios to run, ran ${scenariosRun}`);
-    assert.ok(scenariosRun >= 23, `expected >= 23 OpenCode scenarios to run, ran ${scenariosRun}`);
+    assert.ok(scenariosRun >= 25, `expected >= 25 OpenCode scenarios to run, ran ${scenariosRun}`);
     assert.ok(stepsRun >= 100, `expected >= 100 OpenCode steps replayed, ran ${stepsRun}`);
   } finally {
     globalThis.Bun = savedBun;
