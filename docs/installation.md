@@ -1,6 +1,6 @@
 # Installation, Upgrades & Verification
 
-This plugin connects coding agents to the [`brot`](https://github.com/smorinlabs/bitrot-sanitation) CLI across **Claude Code**, **Codex**, **Muse**, **OpenCode**, **Antigravity**, **Borg One (`borg1`)**, and **Pi**.
+This plugin connects coding agents to the [`brot`](https://github.com/smorinlabs/bitrot-sanitation) CLI across **Claude Code**, **Codex**, **Muse**, **OpenCode**, **Antigravity**, **Borg One (`borg1`)**, **Pi**, and **DeepSeek Harness (`dsh`)**.
 
 Choose the integration mode that fits your workflow (mode letters match [`bitrot-sanitation/docs/setup.md`](https://github.com/smorinlabs/bitrot-sanitation/blob/main/docs/setup.md)):
 
@@ -191,6 +191,35 @@ pi install "$CLONE_DIR/plugins/brot"
 - **Verify:** start a Pi session, then run the [three verification checks](#verifying-your-setup) below. Confirm `brot doctor` reports `pi` as `declared, not-applicable` (globally) with recent events (`firing: true`)—if `pi` shows zero events, verify your `brot` binary includes `Harness::Pi`—and confirm Check 2 attributes via `PI_SESSION_ID`.
 - **Uninstall (Mode A):** remove both symlinks (`~/.pi/agent/extensions/brot.ts` and `~/.pi/agent/skills/brot`), or run `pi remove "$CLONE_DIR/plugins/brot"`.
 
+### DeepSeek Harness (`dsh`)
+
+Requires a `brot` build with native `deepseek-harness` (`Harness::DeepSeekHarness`) support (post-`0.10.0`; `brot <= 0.10.0` does not yet recognize `brot hook deepseek-harness` or `DSH_SESSION_ID`). DeepSeek Harness loads Cordis plugins in-process from `~/.dsh/cordis.patch.yml` (global across all profiles) or per-profile `dsh.bundle` packages, and discovers skills under `~/.dsh/skills` and `~/.agents/skills`. Clone the repository (or point `CLONE_DIR` to an existing clone's absolute path) and symlink the skill:
+
+```sh
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+mkdir -p ~/.dsh/skills
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.dsh/skills/brot
+```
+
+Then mount the Cordis plugin using **one** of these two methods:
+
+- **Global (recommended, applies to every profile):** append this block to `~/.dsh/cordis.patch.yml` (or `$DSH_HOME/cordis.patch.yml`, creating it if absent):
+  ```yaml
+  - insert:
+      - id: brot
+        name: /absolute/path/to/bitrot-sanitation-skill/plugins/brot/deepseek-harness/brot.mjs
+  ```
+- **Per-profile (`dsh.bundle`):**
+  ```sh
+  dsh plugin --profile <name> add "$CLONE_DIR/plugins/brot/deepseek-harness"
+  ```
+
+- **Consent:** none (Cordis plugins load as code; `disabled: true` on `id: brot` in `cordis.patch.yml` disables it).
+- **Upgrade (Mode A):** `git -C "$CLONE_DIR" pull` (if installed via `dsh plugin add`, re-run `dsh plugin --profile <name> add` or `update`).
+- **Verify:** run the [three verification checks](#verifying-your-setup) below. In `brot doctor`, `deepseek-harness` shows as `declared` with `plugin_version` from `plugins/brot/deepseek-harness/package.json` and recent events once a session starts.
+- **Uninstall (Mode A):** remove the `id: brot` entry from `~/.dsh/cordis.patch.yml` (or `dsh plugin --profile <name> remove brot-deepseek-harness`) and remove `~/.dsh/skills/brot`.
+
 ---
 
 ## Mode B: Hooks Only (No Skill)
@@ -200,7 +229,7 @@ Use this mode if you want best-effort automatic object registration, session/sub
 Every hook file in `plugins/brot/` uses the exact command form recognized by `brot doctor`. When `brot` is missing from `PATH`:
 - **Claude Code, Codex & Borg One** hooks exit `0` silently.
 - **Antigravity** hooks exit `0` and print `{}` to satisfy its JSON stdout contract.
-- **OpenCode & Pi** (`brot.js` / `brot.ts`) catch spawn failures and fail open silently.
+- **OpenCode, Pi & DeepSeek Harness** (`brot.js` / `brot.ts` / `brot.mjs`) catch spawn failures and fail open silently.
 - **Muse** executes `["brot", "hook", "muse", "<event>"]` directly without a shell guard; the hook reports a non-blocking failure (`should_block: false`) and does not interrupt the tool call.
 
 Wire only the hook definitions for your harness:
@@ -234,6 +263,14 @@ Wire only the hook definitions for your harness:
   - *Upgrade / Uninstall:* re-merge updated hook JSON if hooks change; remove the `"brot"` group from `hooks.json` to uninstall.
 - **Borg One (`borg1`):** merge the `[[hooks.*]]` tables from [`plugins/brot/hooks/borg1-hooks.toml`](../plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded) or `<repo>/.borg1/config.toml` (project hooks, loaded when the repo is trusted via `borg1 trust allow` or `/trust on`). Requires a `brot` build with native `borg1` support (post-`0.10.0`).
   - *Upgrade / Uninstall:* re-merge `plugins/brot/hooks/borg1-hooks.toml` if a release notes a hook change (merging into existing inline hook arrays rather than blindly appending `[[hooks.*]]`); remove the `brot-*` hook entries from `~/.borg1/config.toml` (and any `<repo>/.borg1/config.toml` where project hooks were added) to uninstall.
+- **DeepSeek Harness (`dsh`):** requires a `brot` build with native `deepseek-harness` support (post-`0.10.0`). Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path), then add only the `id: brot` entry pointing at `"$CLONE_DIR/plugins/brot/deepseek-harness/brot.mjs"` in `${DSH_HOME:-~/.dsh}/cordis.patch.yml` — or install per-profile as a `dsh.bundle` — skipping the `${DSH_HOME:-~/.dsh}/skills/brot` symlink:
+  ```sh
+  CLONE_DIR="$PWD/bitrot-sanitation-skill"
+  git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+  # Per-profile bundle install (hooks only):
+  dsh plugin --profile <name> add "$CLONE_DIR/plugins/brot/deepseek-harness"
+  ```
+  - *Upgrade / Uninstall:* `git -C "$CLONE_DIR" pull` to upgrade; remove the `id: brot` entry (or `dsh plugin --profile <name> remove brot-deepseek-harness`) to uninstall.
 - **Muse:** Muse loads verified hooks from native plugin manifests. Create a local plugin directory containing `.muse-plugin/plugin.json` with `capabilities.hooks` copied from [`plugins/brot/.muse-plugin/plugin.json`](../plugins/brot/.muse-plugin/plugin.json) (omitting `capabilities.skills`), then install and approve it:
   ```sh
   muse plugins install ./path/to/brot-hooks-only
@@ -261,7 +298,7 @@ git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 Then run only the snippet(s) for the harness(es) you use:
 
 ```sh
-# Shared Agent Skills dir (Antigravity, Borg One, Codex, Muse, OpenCode v2.5.1+, Pi, and tools reading ~/.agents/skills)
+# Shared Agent Skills dir (Antigravity, Borg One, Codex, DeepSeek Harness, Muse, OpenCode v2.5.1+, Pi, and tools reading ~/.agents/skills)
 mkdir -p ~/.agents/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 ```
@@ -270,6 +307,12 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 # Borg One (optional user-native skills dir, takes precedence over ~/.agents/skills)
 mkdir -p ~/.borg1/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.borg1/skills/brot
+```
+
+```sh
+# DeepSeek Harness (dsh-specific skills directory)
+mkdir -p ~/.dsh/skills
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.dsh/skills/brot
 ```
 
 ```sh
@@ -292,7 +335,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 - The agent registers objects explicitly with `brot object register` instead of relying on automatic post-tool capture.
 - Session-start / `post-compact` context injection and the `[guard]` pre-tool raw-delete guard do not run.
 - `brot doctor` reports no hooks declared for the harness (expected in skill-only mode).
-- **Session attribution on unsupported harnesses (and `brot <= 0.10.0` on Borg One / Pi):** `brot` automatically reads session IDs from the seven recognized harnesses (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, and — on `brot` builds with native `borg1`/`pi` support, post-`0.10.0` — `BORG1_SESSION_ID` and `PI_SESSION_ID`). Because `brot` `0.10.0` is within `compat.toml`'s current supported range (`>=0.9.0, <0.11.0`) but does not yet read `BORG1_SESSION_ID` or `PI_SESSION_ID`, Borg One and Pi users on `brot <= 0.10.0` (as well as users of other Agent Skills clients without a recognized variable) should set a stable `BROT_SESSION=other:<session-id>` (for example `BROT_SESSION="other:$BORG1_SESSION_ID"` or `BROT_SESSION="other:$PI_SESSION_ID"`, or pass `--session other:<session-id>`) so non-interactive registrations do not record as `unattributed`.
+- **Session attribution on unsupported harnesses (and `brot <= 0.10.0` on Borg One / Pi / DeepSeek Harness):** `brot` automatically reads session IDs from the eight recognized harnesses (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, and — on `brot` builds with native `borg1`/`pi`/`deepseek-harness` support, post-`0.10.0` — `BORG1_SESSION_ID`, `PI_SESSION_ID`, and `DSH_SESSION_ID`). Because `brot` `0.10.0` is within `compat.toml`'s current supported range (`>=0.9.0, <0.11.0`) but does not yet read `BORG1_SESSION_ID`, `PI_SESSION_ID`, or `DSH_SESSION_ID`, Borg One, Pi, and DeepSeek Harness users on `brot <= 0.10.0` (as well as users of other Agent Skills clients without a recognized variable) should export a stable `BROT_SESSION=other:<session-id>` in a persistent shell (for example `export BROT_SESSION="other:$BORG1_SESSION_ID"`, `export BROT_SESSION="other:$PI_SESSION_ID"`, or `export BROT_SESSION="other:$DSH_SESSION_ID"`) or pass `--session other:<session-id>` on each `brot` command so non-interactive registrations do not record as `unattributed`.
 - Run `brot doctor --discover` periodically to spot unregistered worktrees or branches near tracked repos.
 
 - **Upgrade (Mode C):** `git -C "$CLONE_DIR" pull` (for symlinked installs; re-copy for copied installs).
@@ -331,7 +374,7 @@ brot session list
 
 Under `registrations:`, find the `agent` row and note its `brot` session ID (for example `ses_7`), then find that same ID in `brot session list`. Its harness and native session ID must match the conversation that ran the command (the `[not verifiable]` note is expected for a `custom` object).
 
-If the registration has no session ID or points to a different session, inspect which environment variable reaches the agent shell (`BROT_SESSION` takes precedence over `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `BORG1_SESSION_ID`, and `PI_SESSION_ID`). Do not treat `brot object list` as scoped to the current session until this probe matches.
+If the registration has no session ID or points to a different session, inspect which environment variable reaches the agent shell (`BROT_SESSION` takes precedence over `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `BORG1_SESSION_ID`, `PI_SESSION_ID`, and `DSH_SESSION_ID`). Do not treat `brot object list` as scoped to the current session until this probe matches.
 
 ### 3. Check skill discovery (Modes A and C)
 
