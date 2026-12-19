@@ -272,6 +272,13 @@ def test_versions():
             fail(f"{f.relative_to(ROOT)}: version {v}, plugin.meta.toml has {meta}")
     print("ok   versions" if len(failures) == before else "done versions")
 
-for t in (test_text, test_antigravity_structure, test_versions, test_missing_brot, test_stability, test_replay):
+def test_corpus_replay():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("corpus_replay", Path(__file__).with_name("corpus_replay.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.run_eval_corpus_replay(PLUGIN, commands, fail)
+
+for t in (test_text, test_antigravity_structure, test_versions, test_missing_brot, test_stability, test_replay, test_corpus_replay):
     t()
 sys.exit(1 if failures else 0)
