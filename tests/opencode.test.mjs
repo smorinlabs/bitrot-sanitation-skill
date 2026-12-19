@@ -1497,6 +1497,51 @@ test("NEW-M2/L2: multi-instance disposal isolates ownership, avoids duplicate sh
       "disposing F must not clear G's startedRoots reservation or trigger a duplicate session-created",
     );
     await disposeG();
+
+    // Delayed session.created after established root (L2): Instance H establishes
+    // `delayed-root` via tool.execute.after, then Instance I receives a delayed
+    // root `session.created` for `delayed-root`. Instance I must suppress the
+    // duplicate `session-created` and must NOT steal ownership from Instance H.
+    const ctxH = fakeCtx([], { directory: dirA });
+    const disposeH = await p.setup(ctxH);
+    calls.length = 0;
+    await ctxH.hooks["tool.execute.after"]({
+      sessionID: "delayed-root",
+      tool: "shell",
+      directory: dirA,
+      input: { command: "echo established-h" },
+    });
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-created").length,
+      1,
+      "Instance H should emit session-created once on first tool",
+    );
+
+    calls.length = 0;
+    const ctxI = fakeCtx(
+      [{ type: "session.created", data: { sessionID: "delayed-root", directory: dirA } }],
+      { directory: dirA },
+    );
+    const disposeI = await p.setup(ctxI);
+    await tick();
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-created").length,
+      0,
+      "delayed session.created on Instance I must not emit a duplicate start for established root",
+    );
+    await disposeI();
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "location-shutdown").length,
+      0,
+      "disposing Instance I must not shut down Instance H's established root",
+    );
+    calls.length = 0;
+    await disposeH();
+    assert.deepEqual(
+      calls.filter((c) => c.argv[3] === "location-shutdown").map((c) => c.payload.sessionID),
+      ["delayed-root"],
+      "Instance H must still own and cleanly shut down delayed-root",
+    );
   } finally {
     globalThis.Bun.spawn = savedSpawn;
     fsMod.rmSync(tmp, { recursive: true, force: true });
