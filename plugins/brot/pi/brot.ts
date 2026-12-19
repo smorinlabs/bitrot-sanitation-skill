@@ -13,8 +13,11 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MAX_OUTPUT_CHARS = 64 * 1024;
+const MAX_PAYLOAD_BYTES = 1024 * 1024;
 const HEADER_READ_BYTES = 4096;
 const HOOK_TIMEOUT_MS = 2000;
+const SHUTDOWN_TIMEOUT_MS = 850; // NF-01: keep total session-end work under 1 s
+const SHUTDOWN_FLUSH_BUDGET_MS = 400;
 
 interface PiSessionHeader {
   type?: string;
@@ -42,6 +45,7 @@ export type HookRunner = (
   payload: Record<string, unknown>,
   wait: boolean,
   env: NodeJS.ProcessEnv,
+  timeoutMs?: number,
 ) => Promise<string>;
 
 function resolvePluginRoot(): string | undefined {
@@ -64,13 +68,72 @@ function hookEnv(): NodeJS.ProcessEnv {
   return { ...process.env, PLUGIN_ROOT };
 }
 
+function safePrefix(s: string, len: number): string {
+  if (len <= 0) return "";
+  if (len < s.length) {
+    const prev = s.charCodeAt(len - 1);
+    const next = s.charCodeAt(len);
+    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      len -= 1;
+    }
+  }
+  return s.slice(0, len);
+}
+
+export function fitPayloadToByteLimit(
+  payload: Record<string, unknown>,
+  maxBytes: number = MAX_PAYLOAD_BYTES,
+): Record<string, unknown> {
+  const initial = JSON.stringify(payload);
+  if (Buffer.byteLength(initial, "utf8") <= maxBytes) return payload;
+  if (typeof payload.output !== "string" || payload.output.length === 0) return payload;
+
+  const { output: rawOutput, ...rest } = payload;
+  if (Buffer.byteLength(JSON.stringify({ ...rest, output: "" }), "utf8") > maxBytes) {
+    return rest;
+  }
+
+  let lo = 0;
+  let hi = rawOutput.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = safePrefix(rawOutput, mid);
+    const bytes = Buffer.byteLength(JSON.stringify({ ...rest, output: candidate }), "utf8");
+    if (bytes <= maxBytes) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const trimmed = safePrefix(rawOutput, lo);
+  return trimmed ? { ...rest, output: trimmed } : rest;
+}
+
+function waitWithTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    if (typeof timer.unref === "function") timer.unref();
+    void promise.then(finish, finish);
+  });
+}
+
 function defaultRun(
   event: string,
   payload: Record<string, unknown>,
   wait: boolean,
   env: NodeJS.ProcessEnv,
+  timeoutMs: number = HOOK_TIMEOUT_MS,
 ): Promise<string> {
-  const input = JSON.stringify(payload);
+  const input = JSON.stringify(fitPayloadToByteLimit(payload));
+  const effectiveTimeout = Math.max(1, timeoutMs);
   try {
     return new Promise((resolve) => {
       let settled = false;
@@ -89,7 +152,7 @@ function defaultRun(
           p.kill();
         } catch {}
         done("");
-      }, HOOK_TIMEOUT_MS);
+      }, effectiveTimeout);
       if (typeof timer.unref === "function") timer.unref();
 
       let out = "";
@@ -199,9 +262,14 @@ export function createBrotExtension(runner: HookRunner = defaultRun) {
       }
     };
 
-    const runHook = (event: string, payload: Record<string, unknown>, wait: boolean) => {
+    const runHook = (
+      event: string,
+      payload: Record<string, unknown>,
+      wait: boolean,
+      timeoutMs?: number,
+    ) => {
       try {
-        return runner(event, payload, wait, hookEnv()).catch(() => "");
+        return runner(event, payload, wait, hookEnv(), timeoutMs).catch(() => "");
       } catch {
         return Promise.resolve("");
       }
@@ -238,8 +306,10 @@ export function createBrotExtension(runner: HookRunner = defaultRun) {
     });
 
     pi.on("session_shutdown", async (event, ctx) => {
+      const deadline = Date.now() + SHUTDOWN_TIMEOUT_MS;
       if (inFlight.size > 0) {
-        await Promise.allSettled([...inFlight]);
+        const flushBudget = Math.min(SHUTDOWN_FLUSH_BUDGET_MS, Math.max(0, deadline - Date.now()));
+        await waitWithTimeout(Promise.allSettled([...inFlight]), flushBudget);
       }
       const { sessionId, sessionFile, cwd } = sessionInfo(ctx);
       if (!sessionId) return;
@@ -252,7 +322,10 @@ export function createBrotExtension(runner: HookRunner = defaultRun) {
         ...(cwd ? { cwd } : {}),
         ...(sessionFile ? { sessionFile } : {}),
       };
-      await runHook("session-end", payload, true);
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        await waitWithTimeout(runHook("session-end", payload, true, remaining), remaining);
+      }
     });
 
     pi.on("session_compact", async (event, ctx) => {
@@ -343,7 +416,7 @@ export function createBrotExtension(runner: HookRunner = defaultRun) {
           ...(sessionFile ? { sessionFile } : {}),
         };
       }
-      track(runHook("post-tool-use", payload, false));
+      track(runHook("post-tool-use", fitPayloadToByteLimit(payload), false));
     });
 
     pi.on("context", (event, ctx) => {

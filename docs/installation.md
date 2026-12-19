@@ -168,6 +168,8 @@ python3 -c 'import pathlib, tomllib; tomllib.loads(pathlib.Path("~/.borg1/config
 
 ### Pi
 
+Requires a `brot` build with native `pi` (`Harness::Pi`) harness support (post-`0.10.0`; until a `brot` release includes it, install from the `feat/pi-harness-support` branch, e.g. `cargo install --git https://github.com/smorinlabs/bitrot-sanitation.git --branch feat/pi-harness-support --locked`). Although `brot` `0.10.0` passes `plugins/brot/compat.toml`'s current `>=0.9.0, <0.11.0` range, `brot <= 0.10.0` ignores `brot hook pi` and `PI_SESSION_ID`, leaving auto-capture, session attribution, and the `[guard]` pre-tool check silently inactive (`compat.toml` will update once a `brot` release ships `Harness::Pi`).
+
 Pi loads global extensions from `~/.pi/agent/extensions/` and skills from `~/.pi/agent/skills/` (or `~/.agents/skills/`), and also supports installing local Pi packages via `pi install`. Clone the repository (or set `CLONE_DIR` to your existing clone's absolute path) and either symlink both:
 
 ```sh
@@ -186,7 +188,7 @@ pi install "$CLONE_DIR/plugins/brot"
 
 - **Consent:** none for global extensions (`~/.pi/agent/extensions/` or global `settings.json` `packages`). Project-local installations under `<repo>/.pi/` require trusting the project folder in Pi.
 - **Upgrade (Mode A):** `git -C "$CLONE_DIR" pull` (both symlinks and local `pi install` paths pick up updated `pi/brot.ts` and `skills/brot` automatically).
-- **Verify:** run the [three verification checks](#verifying-your-setup) below. In `brot doctor`, `pi` shows as `declared, not-applicable` (globally) with recent events once a session starts.
+- **Verify:** start a Pi session, then run the [three verification checks](#verifying-your-setup) below. Confirm `brot doctor` reports `pi` as `declared, not-applicable` (globally) with recent events (`firing: true`)—if `pi` shows zero events, verify your `brot` binary includes `Harness::Pi`—and confirm Check 2 attributes via `PI_SESSION_ID`.
 - **Uninstall (Mode A):** remove both symlinks (`~/.pi/agent/extensions/brot.ts` and `~/.pi/agent/skills/brot`), or run `pi remove "$CLONE_DIR/plugins/brot"`.
 
 ---
@@ -219,13 +221,14 @@ Wire only the hook definitions for your harness:
   ln -s "$CLONE_DIR/plugins/brot/opencode" ~/.config/opencode/plugins/brot
   ```
   - *Upgrade / Uninstall:* `opencode plugin update brot-opencode` / `opencode plugin remove brot-opencode` (or `git -C "$CLONE_DIR" pull` / remove `~/.config/opencode/plugins/brot` for symlinked installs).
-- **Pi:** clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
+- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support (post-`0.10.0`, e.g. from the `feat/pi-harness-support` branch until a `brot` release includes it; `brot <= 0.10.0` silently ignores `brot hook pi` even though it passes `compat.toml`'s current range). Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
   ```sh
   CLONE_DIR="$PWD/bitrot-sanitation-skill"
   git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
   mkdir -p ~/.pi/agent/extensions
   ln -s "$CLONE_DIR/plugins/brot/pi/brot.ts" ~/.pi/agent/extensions/brot.ts
   ```
+  - *Verify:* start a Pi session and confirm `brot doctor` reports `pi` as `declared` with recent events (`firing: true`).
   - *Upgrade / Uninstall:* `git -C "$CLONE_DIR" pull` to upgrade; remove `~/.pi/agent/extensions/brot.ts` to uninstall.
 - **Antigravity:** requires Antigravity `>= 1.5.32` for `v0.2.0+`'s `PreToolUse` hook (older `<= 1.5.24` processes treat `{}` as deny; restart into `1.5.32+`). Merge the `"brot"` hook group from [`plugins/brot/hooks.json`](../plugins/brot/hooks.json) into `~/.gemini/config/hooks.json` (global) or `<repo>/.agents/hooks.json` (workspace).
   - *Upgrade / Uninstall:* re-merge updated hook JSON if hooks change; remove the `"brot"` group from `hooks.json` to uninstall.

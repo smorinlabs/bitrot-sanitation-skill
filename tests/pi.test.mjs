@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import piDefault, { createBrotExtension } from "../plugins/brot/pi/brot.ts";
+import piDefault, { createBrotExtension, fitPayloadToByteLimit } from "../plugins/brot/pi/brot.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EXT_PATH = join(ROOT, "plugins/brot/pi/brot.ts");
@@ -330,6 +330,118 @@ process.stdin.on("end", () => {
     process.env.PATH = oldPath;
     if (oldRoot === undefined) delete process.env.PLUGIN_ROOT;
     else process.env.PLUGIN_ROOT = oldRoot;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("serialized payload budget trims optional bash output without truncating command or splitting surrogate pairs", async () => {
+  const MAX_BYTES = 1024 * 1024;
+  const calls = [];
+  const h = makeHarness(async (event, payload) => {
+    calls.push({ event, payload });
+    return "";
+  });
+  const ctx = fakeCtx({ sessionId: "bytes-1" });
+
+  // Control characters expand 6x in JSON (\u0001); 65,536 output chars + 120,000 command chars exceeds 1 MiB.
+  const hugeCmd = "printf '\\001' # " + "\u0001".repeat(120_000);
+  const ctrlOutput = "\u0001".repeat(65_536);
+  await h.emit(
+    "tool_result",
+    {
+      type: "tool_result",
+      toolName: "bash",
+      toolCallId: "b-ctrl",
+      input: { command: hugeCmd },
+      isError: false,
+      structuredContent: { output: ctrlOutput, exit_code: 0 },
+    },
+    ctx,
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.input.command, hugeCmd, "command must never be truncated");
+  assert.ok(typeof calls[0].payload.output === "string" && calls[0].payload.output.length > 0);
+  assert.ok(calls[0].payload.output.length < ctrlOutput.length);
+  const serializedBytes = Buffer.byteLength(JSON.stringify(calls[0].payload), "utf8");
+  assert.ok(serializedBytes <= MAX_BYTES, `expected <= ${MAX_BYTES}, got ${serializedBytes}`);
+
+  // When command alone already exceeds the byte budget, optional output is omitted while command stays intact.
+  const giantCmd = "echo " + "\u0001".repeat(200_000);
+  const dropped = fitPayloadToByteLimit({
+    type: "tool_result",
+    sessionId: "bytes-1",
+    toolName: "bash",
+    input: { command: giantCmd },
+    output: "some output",
+  });
+  assert.equal(dropped.input.command, giantCmd);
+  assert.equal("output" in dropped, false);
+
+  // Surrogate pairs (emoji) are never split when trimming to a byte budget.
+  const emojiOut = "🚀".repeat(500);
+  const fitted = fitPayloadToByteLimit(
+    { type: "tool_result", sessionId: "s", toolName: "bash", input: { command: "ls" }, output: emojiOut },
+    201,
+  );
+  assert.ok(Buffer.byteLength(JSON.stringify(fitted), "utf8") <= 201);
+  assert.equal(fitted.output.length % 2, 0, "surrogate pair must not be split");
+  assert.equal(Buffer.from(fitted.output, "utf8").toString("utf8"), fitted.output);
+});
+
+test("session_shutdown bounds combined flush and session-end under 1 s (NF-01) while allowing fast runs to finish", async () => {
+  // 1. Stalled in-flight post-tool-use + fast session-end: session-end still runs and total stays < 1 s.
+  let endCalled = false;
+  let endTimeoutSeen;
+  const h1 = makeHarness(async (event, _payload, _wait, _env, timeoutMs) => {
+    if (event === "post-tool-use") {
+      return await new Promise(() => {}); // never resolves
+    }
+    if (event === "session-end") {
+      endCalled = true;
+      endTimeoutSeen = timeoutMs;
+      return "";
+    }
+    return "";
+  });
+  const ctx = fakeCtx({ sessionId: "sd-1" });
+  await h1.emit(
+    "tool_result",
+    { type: "tool_result", toolName: "bash", input: { command: "echo hi" }, isError: false },
+    ctx,
+  );
+  const t0 = Date.now();
+  await h1.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  const elapsed1 = Date.now() - t0;
+  assert.equal(endCalled, true, "session-end must still run after flush budget expires");
+  assert.ok(endTimeoutSeen !== undefined && endTimeoutSeen > 0 && endTimeoutSeen < 1000);
+  assert.ok(elapsed1 < 1000, `expected < 1000 ms, took ${elapsed1} ms`);
+
+  // 2. Real-spawn stalled post-tool-use + stalled session-end stays strictly under 1 s.
+  const dir = mkdtempSync(join(tmpdir(), "brot-pi-shutdown-"));
+  const oldPath = process.env.PATH;
+  try {
+    const slowBrot = join(dir, "brot");
+    writeFileSync(
+      slowBrot,
+      `#!/usr/bin/env node
+setTimeout(() => {}, 1500);
+`,
+    );
+    chmodSync(slowBrot, 0o755);
+    process.env.PATH = `${dir}:${oldPath ?? ""}`;
+
+    const handlers = new Map();
+    piDefault({ on: (n, f) => handlers.set(n, f) });
+    handlers.get("tool_result")(
+      { type: "tool_result", toolName: "bash", input: { command: "echo slow" }, isError: false },
+      ctx,
+    );
+    const t1 = Date.now();
+    await handlers.get("session_shutdown")({ type: "session_shutdown", reason: "quit" }, ctx);
+    const elapsed2 = Date.now() - t1;
+    assert.ok(elapsed2 < 1000, `expected combined shutdown < 1000 ms, took ${elapsed2} ms`);
+  } finally {
+    process.env.PATH = oldPath;
     rmSync(dir, { recursive: true, force: true });
   }
 });

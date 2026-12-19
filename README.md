@@ -203,7 +203,7 @@ If `~/.borg1/config.toml` already exists, **merge** the four `brot-*` hook entri
 python3 -c 'import pathlib, tomllib; tomllib.loads(pathlib.Path("~/.borg1/config.toml").expanduser().read_text())'
 ```
 
-**Pi** *(requires a `brot` build with native `pi` harness support, post-`0.10.0`; if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's absolute path)*:
+**Pi** *(requires a `brot` build with native `pi` (`Harness::Pi`) support, post-`0.10.0`—e.g. from `feat/pi-harness-support` until a `brot` release includes it, since `brot <= 0.10.0` silently ignores `brot hook pi` and `PI_SESSION_ID`; if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's absolute path)*:
 
 ```sh
 CLONE_DIR="$PWD/bitrot-sanitation-skill"
@@ -220,7 +220,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.pi/agent/skills/brot
 Wire only the hook definitions from `plugins/brot/` into your harness, skipping `skills/brot`:
 
 - **OpenCode:** run `opencode plugin add 'github:smorinlabs/bitrot-sanitation-skill#main::path:plugins/brot/opencode'` (or symlink [`plugins/brot/opencode`](plugins/brot/opencode) into `~/.config/opencode/plugins/brot`).
-- **Pi:** symlink only [`plugins/brot/pi/brot.ts`](plugins/brot/pi/brot.ts) into `~/.pi/agent/extensions/brot.ts` *(requires a `brot` build with native `pi` support, post-`0.10.0`)*.
+- **Pi:** symlink only [`plugins/brot/pi/brot.ts`](plugins/brot/pi/brot.ts) into `~/.pi/agent/extensions/brot.ts` *(requires a `brot` build with native `pi` (`Harness::Pi`) support, post-`0.10.0`, e.g. `feat/pi-harness-support` until released)*.
 - **Claude Code / Codex / Antigravity:** merge [`plugins/brot/hooks/hooks.json`](plugins/brot/hooks/hooks.json), [`plugins/brot/hooks/codex-hooks.json`](plugins/brot/hooks/codex-hooks.json), or [`plugins/brot/hooks.json`](plugins/brot/hooks.json) into your harness's hooks config *(Antigravity `v0.2.0+` hooks require Antigravity `>= 1.5.32`)*.
 - **Borg One (`borg1`):** merge [`plugins/brot/hooks/borg1-hooks.toml`](plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded) or `<repo>/.borg1/config.toml` (project hooks, requires repo trust via `borg1 trust allow`).
 - **Muse:** install a local plugin containing only `capabilities.hooks` from [`plugins/brot/.muse-plugin/plugin.json`](plugins/brot/.muse-plugin/plugin.json), then run `muse plugins approve brot`.
