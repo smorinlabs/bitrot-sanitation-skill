@@ -12,8 +12,9 @@ distinct jobs:
 - **What hooks do (deterministic background plumbing):** Thin harness callbacks
   (`brot hook <harness> <event>` across Claude Code, Codex, Muse, OpenCode, and
   Antigravity) auto-capture supported creations as `needs_validation`
-  (`C101`–`C401`), optionally warn or block raw deletes targeting tracked or
-  denied items (`G101`–`G306`, configurable per rule or disabled globally with
+  (`C101`–`C401` plus user-defined `UC001`–`UC999`), optionally warn or block
+  raw deletes targeting tracked or denied items (`G101`–`G306` plus user-defined
+  `UG001`–`UG999`, configurable per rule or disabled globally with
   `[guard] enabled = false`), and keep session/subagent lineage and
   post-compaction reminders alive. Hooks never delete anything and skip dynamic,
   cloud, or harness-unobservable artifacts.
@@ -40,9 +41,9 @@ distinct jobs:
 2. Compare `version` with the range in `../../compat.toml` and note reported
    `capabilities` (`post-compact-context`, `cleanup-policy`,
    `soft-delete-modes`, `pre-tool-guard` on all supported versions; plus
-   `rule-registry` on `brot 0.10+`). Out of range or missing an expected
-   capability for that version → report the installed version, range, and
-   capabilities, then continue.
+   `rule-registry` and `custom-rules` on `brot 0.10+`). Out of range or missing
+   an expected capability for that version → report the installed version,
+   range, and capabilities, then continue.
 3. Check that hooks are running (`references/degraded-modes.md`, "Are hooks
    running?"). Report a problem once per session per cause.
 

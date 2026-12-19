@@ -416,6 +416,13 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
       }
     }
   };
+  const tomlVal = (val, vars) => {
+    if (typeof val === "boolean") return val ? "true" : "false";
+    if (typeof val === "number") return String(val);
+    if (typeof val === "string") return JSON.stringify(expand(val, vars));
+    if (Array.isArray(val)) return `[${val.map((x) => tomlVal(x, vars)).join(", ")}]`;
+    throw new Error(`unsupported TOML value: ${JSON.stringify(val)}`);
+  };
   const writeConfig = (cfgHome, cfg, vars) => {
     const dir = path.join(cfgHome, "brot");
     fs.mkdirSync(dir, { recursive: true });
@@ -427,18 +434,26 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
       `enabled = ${cfg.guard_enabled === false ? "false" : "true"}`,
       `mode = ${JSON.stringify(cfg.guard_mode || "off")}`,
     ];
+    for (const cr of cfg.guard_custom_rules || []) {
+      lines.push("", "[[guard.custom-rules]]");
+      for (const [k, v] of Object.entries(cr)) lines.push(`${k} = ${tomlVal(v, vars)}`);
+    }
     if (cfg.guard_rules && Object.keys(cfg.guard_rules).length) {
       lines.push("", "[guard.rules]");
-      for (const [k, v] of Object.entries(cfg.guard_rules)) lines.push(`${k} = ${JSON.stringify(v)}`);
+      for (const [k, v] of Object.entries(cfg.guard_rules)) lines.push(`${JSON.stringify(k)} = ${JSON.stringify(v)}`);
     }
     lines.push("", "[recognize]", `enabled = ${cfg.recognize_enabled === false ? "false" : "true"}`);
     if (cfg.recognize_file_exclude_prefixes?.length) {
       const items = cfg.recognize_file_exclude_prefixes.map((p) => JSON.stringify(expand(p, vars))).join(", ");
       lines.push(`file-exclude-prefixes = [${items}]`);
     }
+    for (const cr of cfg.recognize_custom_rules || []) {
+      lines.push("", "[[recognize.custom-rules]]");
+      for (const [k, v] of Object.entries(cr)) lines.push(`${k} = ${tomlVal(v, vars)}`);
+    }
     if (cfg.recognize_rules && Object.keys(cfg.recognize_rules).length) {
       lines.push("", "[recognize.rules]");
-      for (const [k, v] of Object.entries(cfg.recognize_rules)) lines.push(`${k} = ${JSON.stringify(v)}`);
+      for (const [k, v] of Object.entries(cfg.recognize_rules)) lines.push(`${JSON.stringify(k)} = ${JSON.stringify(v)}`);
     }
     if (cfg.recognize_parse && Object.keys(cfg.recognize_parse).length) {
       lines.push("", "[recognize.parse]");

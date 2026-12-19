@@ -294,6 +294,18 @@ def _apply_fixture_ops(root: Path, ops: list[dict], vars_map: dict[str, str]) ->
             raise ValueError(f"unsupported fixture op: {kind}")
 
 
+def _toml_val(val, vars_map: dict[str, str]) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, int):
+        return str(val)
+    if isinstance(val, str):
+        return json.dumps(_expand(val, vars_map))
+    if isinstance(val, list):
+        return "[" + ", ".join(_toml_val(x, vars_map) for x in val) + "]"
+    raise ValueError(f"unsupported TOML value: {val!r}")
+
+
 def _write_config(cfg_home: Path, cfg: dict, vars_map: dict[str, str]) -> None:
     cfg_dir = cfg_home / "brot"
     cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -305,11 +317,15 @@ def _write_config(cfg_home: Path, cfg: dict, vars_map: dict[str, str]) -> None:
         f'enabled = {"true" if cfg.get("guard_enabled", True) else "false"}',
         f'mode = "{cfg.get("guard_mode", "off")}"',
     ]
+    for cr in cfg.get("guard_custom_rules") or []:
+        lines.append("\n[[guard.custom-rules]]")
+        for k, v in cr.items():
+            lines.append(f"{k} = {_toml_val(v, vars_map)}")
     grules = cfg.get("guard_rules") or {}
     if grules:
         lines.append("\n[guard.rules]")
         for k, v in grules.items():
-            lines.append(f'{k} = "{v}"')
+            lines.append(f'{json.dumps(k)} = {json.dumps(v)}')
     lines.extend([
         "",
         "[recognize]",
@@ -319,11 +335,15 @@ def _write_config(cfg_home: Path, cfg: dict, vars_map: dict[str, str]) -> None:
     if excl:
         quoted = ", ".join(json.dumps(_expand(p, vars_map)) for p in excl)
         lines.append(f"file-exclude-prefixes = [{quoted}]")
+    for cr in cfg.get("recognize_custom_rules") or []:
+        lines.append("\n[[recognize.custom-rules]]")
+        for k, v in cr.items():
+            lines.append(f"{k} = {_toml_val(v, vars_map)}")
     rrules = cfg.get("recognize_rules") or {}
     if rrules:
         lines.append("\n[recognize.rules]")
         for k, v in rrules.items():
-            lines.append(f'{k} = "{v}"')
+            lines.append(f'{json.dumps(k)} = {json.dumps(v)}')
     rparse = cfg.get("recognize_parse") or {}
     if rparse:
         lines.append("\n[recognize.parse]")
