@@ -2,15 +2,21 @@
 
 1. Offline checks (always run):
    - plugins/brot/skills/brot/SKILL.md is a thin stub (<= 25 lines) with valid
-     YAML frontmatter containing `brot-stub: "1"` and `brot-managed-by: "plugin"`,
-     the full `brot object clean` safety invariant, `brot skill view -o table`,
-     `../../compat.toml` compatibility check, and failure fallback withholding
-     cleanup / --force-agent / purge.
+     nested YAML frontmatter containing top-level `name: brot`, non-empty
+     action-scoped `description` (>= 200 chars, carving `session-loose-ends`),
+     and nested `metadata.brot-stub: "1"` + `metadata.brot-managed-by: "plugin"`.
+   - Verifies exact plugin origin comment, full `brot object clean` + cloud
+     approval + `mark-cleaned` invariant, `brot skill view -o table`,
+     `../../compat.toml` mismatch reporting, and failure fallback withholding
+     cleanup / `--force-agent` / `brot quarantine purge` without any dry-run
+     exception.
    - plugins/brot/skills/brot/references/ does not exist (canonical topics live
      inside the `brot` binary).
    - plugins/brot/opencode/brot.js does NOT carry the `// brot-managed: v1`
      CLI-only header (so manual copies are never treated as CLI-owned).
-   - plugins/brot/compat.toml parses via tomllib and declares `>=0.11.0, <0.12.0`.
+   - plugins/brot/compat.toml parses strictly (via `tomllib` on Python 3.11+ or
+     strict fallback on Python 3.9) and declares `>=0.11.0, <0.12.0` with full
+     SemVer 2.0.0 prerelease precedence (`0.11.0-rc.1 < 0.11.0`).
 
 2. Live CLI parity check (runs when BROT_BIN is set, or when `brot` on PATH
    satisfies compat.toml and advertises `cli-skill-guide` and `skill-setup`;
@@ -24,8 +30,10 @@
      plugin's canonical hooks/*.json files.
    - Verifies CLI-installed OpenCode brot.js begins with `// brot-managed: v1\\n`
      and matches plugins/brot/opencode/brot.js byte-for-byte after stripping it.
-   - Runs a `brot skill view -o table` / `brot skill list -o name` / per-topic
-     smoke check verifying all 7 canonical topics render non-empty guidance.
+   - Runs `brot skill view -o table`, `brot skill list -o name`, and every
+     `brot skill view <topic> -o table` WITH `BROT_OUTPUT=name` in env to prove
+     `-o table` overrides `BROT_OUTPUT=name`, overview routes every topic with
+     `-o table`, and every topic renders a unique `# ` heading + substantive body.
 """
 import json
 import os
@@ -49,6 +57,24 @@ OPENCODE_JS = PLUGIN / "opencode" / "brot.js"
 COMPAT = PLUGIN / "compat.toml"
 
 CLI_MANAGED_JS_HEADER = b"// brot-managed: v1\n"
+PLUGIN_ORIGIN_COMMENT = (
+    "<!-- Shipped by smorinlabs/bitrot-sanitation-skill. Manage via your harness plugin manager. -->\n"
+)
+CLI_ORIGIN_COMMENT = (
+    '<!-- Installed by "brot skill install". Remove with "brot skill uninstall". -->\n'
+)
+PLUGIN_BOOTSTRAP_BLOCK = (
+    "Run `brot skill view -o table` and follow its guide and topic routing table.\n"
+    "Once per session, compare `brot --version -o json` against `../../compat.toml`;\n"
+    "if out of range or missing capabilities, report installed version, required\n"
+    "range, and missing capabilities. Require actual loaded guide content before\n"
+    "running cleanup, `--force-agent`, or `brot quarantine purge`.\n"
+)
+CLI_BOOTSTRAP_BLOCK = (
+    "Run `brot skill view -o table` and follow the guide and topic routing table it\n"
+    "prints. Require actual loaded guide content before running cleanup,\n"
+    "`--force-agent`, or `brot quarantine purge`.\n"
+)
 EXPECTED_TOPICS = [
     "registration",
     "blockers",
@@ -67,60 +93,151 @@ def fail(msg):
     print("FAIL", msg)
 
 
+def unquote_yaml_scalar(val):
+    val = val.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+        return val[1:-1]
+    return val
+
+
 def parse_frontmatter(text):
-    """Return dict of top-level / indented `key: value` fields from closed YAML frontmatter."""
+    """Parse closed YAML frontmatter preserving top-level vs nested `metadata:` hierarchy (M4)."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return None
-    fields = {}
+    top = {}
+    nested = {}
+    current_section = None
     for line in lines[1:]:
         if line.strip() == "---":
-            return fields
-        m = re.match(r"^\s*([A-Za-z0-9_-]+):\s*(.*?)\s*$", line)
-        if m:
-            fields[m.group(1)] = m.group(2).strip('"').strip("'")
+            return {"top": top, "nested": nested}
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            m = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", line)
+            if not m:
+                return None
+            key, rest = m.group(1), m.group(2).strip()
+            if rest == "":
+                current_section = key
+                nested.setdefault(key, {})
+            else:
+                current_section = None
+                top[key] = unquote_yaml_scalar(rest)
+        else:
+            if current_section is None:
+                return None
+            m = re.match(r"^\s+([A-Za-z0-9_-]+):\s*(.+)$", line)
+            if not m:
+                return None
+            nested[current_section][m.group(1)] = unquote_yaml_scalar(m.group(2))
     return None  # unclosed frontmatter
 
 
-def parse_semver(version_str):
-    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$", version_str.strip())
-    if not m:
-        return None
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+class SemVer:
+    """SemVer 2.0.0 version preserving prerelease precedence (`0.11.0-rc.1 < 0.11.0`) (M2)."""
+
+    def __init__(self, major, minor, patch, prerelease=()):
+        self.major = major
+        self.minor = minor
+        self.patch = patch
+        self.prerelease = tuple(prerelease)
+
+    @classmethod
+    def parse(cls, version_str):
+        m = re.match(
+            r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$",
+            version_str.strip(),
+        )
+        if not m:
+            return None
+        pre = ()
+        if m.group(4):
+            parts = []
+            for ident in m.group(4).split("."):
+                if ident.isdigit():
+                    parts.append((0, int(ident)))
+                else:
+                    parts.append((1, ident))
+            pre = tuple(parts)
+        return cls(int(m.group(1)), int(m.group(2)), int(m.group(3)), pre)
+
+    def _cmp(self, other):
+        a_core = (self.major, self.minor, self.patch)
+        b_core = (other.major, other.minor, other.patch)
+        if a_core != b_core:
+            return -1 if a_core < b_core else 1
+        # SemVer 2.0.0 §11.3: a normal version has higher precedence than a pre-release version.
+        if not self.prerelease and not other.prerelease:
+            return 0
+        if not self.prerelease:
+            return 1
+        if not other.prerelease:
+            return -1
+        for a, b in zip(self.prerelease, other.prerelease):
+            if a != b:
+                return -1 if a < b else 1
+        if len(self.prerelease) != len(other.prerelease):
+            return -1 if len(self.prerelease) < len(other.prerelease) else 1
+        return 0
+
+    def __lt__(self, other):
+        return self._cmp(other) < 0
+
+    def __le__(self, other):
+        return self._cmp(other) <= 0
+
+    def __gt__(self, other):
+        return self._cmp(other) > 0
+
+    def __ge__(self, other):
+        return self._cmp(other) >= 0
+
+    def __eq__(self, other):
+        return isinstance(other, SemVer) and self._cmp(other) == 0
+
+
+def parse_toml_strict_fallback(raw):
+    """Strict minimal TOML parser for Python <3.11 rejecting malformed/unexpected syntax (M4)."""
+    data = {}
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = re.match(r'^([A-Za-z0-9_-]+)\s*=\s*"([^"\\]*)"\s*(?:#.*)?$', stripped)
+        if not m:
+            return None  # reject any malformed or unsupported syntax
+        if m.group(1) in data:
+            return None  # reject duplicate keys
+        data[m.group(1)] = m.group(2)
+    return data
 
 
 def parse_compat_range():
     raw = COMPAT.read_text(encoding="utf-8")
     if tomllib is not None:
-        data = tomllib.loads(raw)
+        try:
+            data = tomllib.loads(raw)
+        except Exception:
+            return None, None, None
     else:
-        # Strict minimal TOML key=string parser ignoring comment/blank lines for Python <3.11.
-        data = {}
-        in_table = False
-        for line in raw.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            if stripped.startswith("["):
-                in_table = True
-                continue
-            if in_table:
-                continue
-            m = re.match(r'^([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"\s*(?:#.*)?$', stripped)
-            if m:
-                if m.group(1) in data:
-                    return None, None, None  # reject duplicate keys
-                data[m.group(1)] = m.group(2)
+        data = parse_toml_strict_fallback(raw)
+        if data is None:
+            return None, None, None
     spec = data.get("brot")
     if not isinstance(spec, str):
         return None, None, None
     bounds = []
     for part in spec.split(","):
         part = part.strip()
-        m = re.match(r"^(>=|>|<=|<|==)\s*(\d+\.\d+\.\d+)$", part)
+        m = re.match(r"^(>=|>|<=|<|==)\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$", part)
         if not m:
             return spec, None, None
-        bounds.append((m.group(1), parse_semver(m.group(2))))
+        bound = SemVer.parse(m.group(2))
+        if bound is None:
+            return spec, None, None
+        bounds.append((m.group(1), bound))
     return spec, bounds, data
 
 
@@ -139,6 +256,26 @@ def version_satisfies(ver, bounds):
     return True
 
 
+def test_semver_and_toml_self_checks():
+    """Verify M2 prerelease precedence and M4 fallback TOML strictness directly."""
+    before = len(failures)
+    _, bounds, _ = parse_compat_range()
+    if bounds:
+        if version_satisfies(SemVer.parse("0.11.0-rc.1"), bounds):
+            fail("semver bug: 0.11.0-rc.1 must NOT satisfy >=0.11.0, <0.12.0")
+        if not version_satisfies(SemVer.parse("0.11.0"), bounds):
+            fail("semver bug: 0.11.0 must satisfy >=0.11.0, <0.12.0")
+        if version_satisfies(SemVer.parse("0.12.0"), bounds):
+            fail("semver bug: 0.12.0 must NOT satisfy >=0.11.0, <0.12.0")
+        if not version_satisfies(SemVer.parse("0.11.9-alpha.1"), bounds):
+            fail("semver bug: 0.11.9-alpha.1 must satisfy >=0.11.0, <0.12.0")
+    if parse_toml_strict_fallback('brot = ">=0.11.0, <0.12.0"\ngarbage !!!\n') is not None:
+        fail("fallback TOML parser accepted malformed trailing syntax")
+    if parse_toml_strict_fallback('brot = "1"\nbrot = "2"\n') is not None:
+        fail("fallback TOML parser accepted duplicate keys")
+    print("ok   semver/toml checks" if len(failures) == before else "done semver/toml checks")
+
+
 def test_thin_stub_contract():
     before = len(failures)
     if not SKILL_MD.is_file():
@@ -151,31 +288,56 @@ def test_thin_stub_contract():
 
     fm = parse_frontmatter(text)
     if fm is None:
-        fail("SKILL.md missing closed YAML frontmatter (`---` ... `---`)")
+        fail("SKILL.md missing valid closed YAML frontmatter (`---` ... `---`)")
     else:
-        if fm.get("name") != "brot":
-            fail(f"SKILL.md frontmatter name must be 'brot', got {fm.get('name')!r}")
-        if fm.get("brot-stub") != "1":
-            fail(f'SKILL.md frontmatter missing brot-stub: "1" (got {fm.get("brot-stub")!r})')
-        if fm.get("brot-managed-by") != "plugin":
-            fail(
-                'SKILL.md frontmatter must set brot-managed-by: "plugin" '
-                f'(got {fm.get("brot-managed-by")!r})'
-            )
+        top = fm["top"]
+        meta = fm["nested"].get("metadata")
+        if top.get("name") != "brot":
+            fail(f"SKILL.md frontmatter name must be 'brot', got {top.get('name')!r}")
+        desc = top.get("description") or ""
+        if len(desc) < 200 or "session-loose-ends" not in desc:
+            fail(f"SKILL.md frontmatter description missing or incomplete (len={len(desc)})")
+        if "brot-stub" in top or "brot-managed-by" in top:
+            fail("SKILL.md ownership fields must live nested under `metadata:`, not top-level")
+        if not isinstance(meta, dict):
+            fail("SKILL.md frontmatter missing nested `metadata:` mapping")
+        else:
+            if meta.get("brot-stub") != "1":
+                fail(f'SKILL.md metadata.brot-stub must be "1" (got {meta.get("brot-stub")!r})')
+            if meta.get("brot-managed-by") != "plugin":
+                fail(
+                    'SKILL.md metadata.brot-managed-by must be "plugin" '
+                    f'(got {meta.get("brot-managed-by")!r})'
+                )
 
-    # Full safety invariant & safe failure fallback checks (H2, M1, M4).
+    # Exact plugin origin comment must appear BEFORE normalization (M4).
+    if PLUGIN_ORIGIN_COMMENT not in text:
+        fail("SKILL.md missing exact plugin origin comment")
+    if CLI_ORIGIN_COMMENT in text:
+        fail("SKILL.md must NOT contain CLI origin comment")
+
+    # Full safety invariant, mismatch reporting, and failure fallback checks (H2, M1, M4).
     required_phrases = [
         "NEVER RAW-DELETE A TRACKED OBJECT.",
         "Use `brot object clean`",
+        "user-approved printed delete command",
+        "brot object mark-cleaned",
         "Register untracked items first.",
         "brot skill view -o table",
         "../../compat.toml",
-        "Require actual guide content before running cleanup, `--force-agent`",
-        "withhold cleanup, `--force-agent`,",
+        "report installed version, required",
+        "missing capabilities",
+        "Require actual loaded guide content before",
+        "withhold cleanup,",
+        "`--force-agent`, and `brot quarantine purge` until actual guidance loads.",
     ]
     for phrase in required_phrases:
         if phrase not in text:
             fail(f"SKILL.md missing required safety/bootstrap text: {phrase!r}")
+
+    # H2 guard: never permit a dry-run approval exception when guidance failed to load.
+    if "--dry-run" in text:
+        fail("SKILL.md must not introduce a --dry-run exception when guidance fails to load")
 
     if REFS_DIR.exists():
         fail("plugins/brot/skills/brot/references/ should be removed (topics live in brot CLI)")
@@ -243,7 +405,7 @@ def find_compatible_brot():
 
     spec, bounds, _ = parse_compat_range()
     ver_str = str(info.get("version") or "")
-    ver = parse_semver(ver_str)
+    ver = SemVer.parse(ver_str)
     if ver is None or not bounds:
         fail(f"BROT_BIN={candidate} reported unparseable version {ver_str!r} or invalid compat.toml {spec!r}")
         return None
@@ -267,27 +429,22 @@ def find_compatible_brot():
 
 
 def normalize_plugin_stub_to_cli(plugin_text):
-    """Transform the plugin stub via ONLY the three permitted CLI/plugin differences (M4)."""
-    transformed = plugin_text.replace(
-        '  brot-managed-by: "plugin"\n',
-        '  brot-managed-by: "cli"\n',
-        1,
-    )
-    transformed = transformed.replace(
-        "<!-- Shipped by smorinlabs/bitrot-sanitation-skill. Manage via your harness plugin manager. -->\n",
-        '<!-- Installed by "brot skill install". Remove with "brot skill uninstall". -->\n',
-        1,
-    )
-    transformed = transformed.replace(
-        "Run `brot skill view -o table` and follow the guide and topic routing table it\n"
-        "prints (and check `brot --version -o json` against `../../compat.toml` once per\n"
-        "session). Require actual guide content before running cleanup, `--force-agent`,\n"
-        "or `brot quarantine purge`.\n",
-        "Run `brot skill view -o table` and follow the guide and topic routing table it\n"
-        "prints. Require actual guide content before running cleanup, `--force-agent`, or\n"
-        "`brot quarantine purge`.\n",
-        1,
-    )
+    """Transform the plugin stub via ONLY the three permitted CLI/plugin differences (M4).
+
+    Every expected plugin marker MUST be present before replacement so a CLI
+    stub cannot slip through via a no-op replacement.
+    """
+    replacements = [
+        ('  brot-managed-by: "plugin"\n', '  brot-managed-by: "cli"\n'),
+        (PLUGIN_ORIGIN_COMMENT, CLI_ORIGIN_COMMENT),
+        (PLUGIN_BOOTSTRAP_BLOCK, CLI_BOOTSTRAP_BLOCK),
+    ]
+    transformed = plugin_text
+    for old, new in replacements:
+        if old not in transformed:
+            fail(f"normalize_plugin_stub_to_cli expected plugin marker not found: {old!r}")
+            return None
+        transformed = transformed.replace(old, new, 1)
     return transformed
 
 
@@ -322,17 +479,18 @@ def test_cli_template_parity():
 
         # 1. Thin SKILL.md parity on BOTH Claude and shared ~/.agents paths (M4).
         expected_cli_stub = normalize_plugin_stub_to_cli(SKILL_MD.read_text(encoding="utf-8"))
-        for rel_stub in (".claude/skills/brot/SKILL.md", ".agents/skills/brot/SKILL.md"):
-            stub_path = home / rel_stub
-            if not stub_path.is_file():
-                fail(f"brot skill install did not create {rel_stub}")
-                continue
-            actual = stub_path.read_text(encoding="utf-8")
-            if actual != expected_cli_stub:
-                fail(
-                    f"{rel_stub} drifted from plugins/brot/skills/brot/SKILL.md beyond "
-                    "the permitted CLI-vs-plugin ownership/origin/compat differences"
-                )
+        if expected_cli_stub is not None:
+            for rel_stub in (".claude/skills/brot/SKILL.md", ".agents/skills/brot/SKILL.md"):
+                stub_path = home / rel_stub
+                if not stub_path.is_file():
+                    fail(f"brot skill install did not create {rel_stub}")
+                    continue
+                actual = stub_path.read_text(encoding="utf-8")
+                if actual != expected_cli_stub:
+                    fail(
+                        f"{rel_stub} drifted from plugins/brot/skills/brot/SKILL.md beyond "
+                        "the permitted CLI-vs-plugin ownership/origin/compat differences"
+                    )
 
         # 2. Claude Code hooks parity.
         cli_claude = json.loads((home / ".claude/settings.json").read_text(encoding="utf-8"))["hooks"]
@@ -360,16 +518,17 @@ def test_cli_template_parity():
         elif cli_oc[len(CLI_MANAGED_JS_HEADER) :] != plugin_oc:
             fail("OpenCode plugins/brot/opencode/brot.js body drifted from brot skill install")
 
-        # 6. `brot skill view -o table` & all 7 Layer 2 topics smoke test (M4).
+        # 6. `brot skill view -o table` & all 7 Layer 2 topics under BROT_OUTPUT=name (H2, M4).
+        name_env = dict(env, BROT_OUTPUT="name")
         view_p = subprocess.run(
             [brot, "skill", "view", "-o", "table"],
             cwd=str(home),
-            env=env,
+            env=name_env,
             capture_output=True,
             text=True,
         )
         if view_p.returncode != 0 or "NEVER RAW-DELETE" not in view_p.stdout:
-            fail(f"brot skill view -o table failed or missing iron law: rc={view_p.returncode}")
+            fail(f"brot skill view -o table failed under BROT_OUTPUT=name: rc={view_p.returncode}")
         list_p = subprocess.run(
             [brot, "skill", "list", "-o", "name"],
             cwd=str(home),
@@ -380,22 +539,40 @@ def test_cli_template_parity():
         slugs = list_p.stdout.splitlines()
         if list_p.returncode != 0 or slugs != EXPECTED_TOPICS:
             fail(f"brot skill list -o name mismatch: got {slugs!r}, expected {EXPECTED_TOPICS!r}")
+
+        seen_headings = set()
         for slug in EXPECTED_TOPICS:
-            if f"`brot skill view {slug}`" not in view_p.stdout:
-                fail(f"overview missing routing link to `brot skill view {slug}`")
+            route = f"`brot skill view {slug} -o table`"
+            if route not in view_p.stdout:
+                fail(f"overview missing explicit -o table routing link: {route}")
             tp = subprocess.run(
                 [brot, "skill", "view", slug, "-o", "table"],
                 cwd=str(home),
-                env=env,
+                env=name_env,
                 capture_output=True,
                 text=True,
             )
-            if tp.returncode != 0 or not tp.stdout.strip().startswith("# "):
+            if tp.returncode != 0:
                 fail(f"brot skill view {slug} -o table failed: rc={tp.returncode}")
+                continue
+            body_lines = [ln for ln in tp.stdout.splitlines() if ln.strip()]
+            if not body_lines or not body_lines[0].startswith("# "):
+                fail(f"brot skill view {slug} -o table missing H1 heading")
+                continue
+            heading = body_lines[0]
+            if heading in seen_headings:
+                fail(f"brot skill view {slug} -o table duplicated heading {heading!r}")
+            seen_headings.add(heading)
+            non_heading = [ln for ln in body_lines[1:] if not ln.startswith("#")]
+            if len(non_heading) < 8:
+                fail(
+                    f"brot skill view {slug} -o table lacks substantive body "
+                    f"(only {len(non_heading)} non-heading lines)"
+                )
 
     print("ok   cli parity" if len(failures) == before else "done cli parity")
 
 
-for t in (test_thin_stub_contract, test_cli_template_parity):
+for t in (test_semver_and_toml_self_checks, test_thin_stub_contract, test_cli_template_parity):
     t()
 sys.exit(1 if failures else 0)

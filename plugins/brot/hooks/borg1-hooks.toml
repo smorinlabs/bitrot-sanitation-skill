@@ -1,0 +1,30 @@
+# Borg One (borg1) hooks for brot.
+# Merge these tables into ~/.borg1/config.toml (user hooks, always loaded)
+# or <repo>/.borg1/config.toml (project hooks, loaded when the repo is trusted).
+#
+# All hooks use format = "claude" and fail open (exit 0 with empty stdout)
+# when brot is not on PATH.
+
+[[hooks.SessionStart]]
+name = "brot-session-start"
+format = "claude"
+command = "if command -v brot >/dev/null 2>&1; then brot hook borg1 session-start; fi"
+
+# matcher = "*" ensures subagent_complete also fires SessionEnd.
+[[hooks.SessionEnd]]
+name = "brot-session-end"
+matcher = "*"
+format = "claude"
+command = "if command -v brot >/dev/null 2>&1; then brot hook borg1 session-end; fi"
+
+[[hooks.PreToolUse]]
+name = "brot-pre-tool"
+matcher = "Bash|Monitor"
+format = "claude"
+command = "if command -v brot >/dev/null 2>&1; then brot hook borg1 pre-tool; fi"
+
+[[hooks.PostToolUse]]
+name = "brot-post-tool-use"
+matcher = "Bash|Write"
+format = "claude"
+command = "if command -v brot >/dev/null 2>&1; then brot hook borg1 post-tool-use; fi"

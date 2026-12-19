@@ -5,17 +5,23 @@
    grouped PreToolUse and PostToolUse matchers, byte-identical source and
    generated hooks.json, and generated .antigravity-plugin/plugin.json +
    .agents/plugins.json.
-3. Missing brot: every shell-guarded command exits 0 without brot on PATH
-   (empty output on Claude Code/Codex; valid JSON `{}` on Antigravity).
-4. Stability (HC-06a): hook files equal the latest release tag's, unless
+3. Borg One structure: valid TOML (`hooks/borg1-hooks.toml`), all 4 events,
+   `format = "claude"`, expected matchers (`SessionEnd` `"*"`, `PreToolUse`
+   `"Bash|Monitor"`, `PostToolUse` `"Bash|Write"`), unique names, and guarded
+   commands.
+4. Missing brot: every shell-guarded command exits 0 without brot on PATH
+   (empty output on Claude Code/Codex/Borg One; valid JSON `{}` on Antigravity).
+5. Stability (HC-06a): hook files equal the latest release tag's, unless
    HOOK_CHANGE_FLAGGED=1 (the release notes flag a hook change, DS-05).
-5. Replay: with BROT_FIXTURES set to a directory of captured payloads
+6. Replay: with BROT_FIXTURES set to a directory of captured payloads
    (<harness>/<NativeEvent>[.<case>].json), each declared command records a
-   non-error hook event in a throwaway database. Skipped, and said so, without it.
+   non-error hook event in a throwaway database. Skipped, and said so, without it
+   (and Borg One replay skips cleanly if fixtures are absent or the installed
+   brot does not yet support `borg1`).
 
 Run: python3 -I tests/hooks.py
 """
-import json, os, re, shutil, sqlite3, subprocess, sys, tempfile
+import json, os, re, shutil, sqlite3, subprocess, sys, tempfile, tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,6 +36,14 @@ AGY_PRE_TOOL_MATCHER = "run_command"
 AGY_POST_TOOL_MATCHER = "run_command|write_file|write_to_file"
 AGY_FLAT_EVENTS = ("SessionStart", "PreInvocation", "PostInvocation", "Stop")
 AGY_GROUPED_EVENTS = ("PreToolUse", "PostToolUse")
+BORG1 = PLUGIN / "hooks" / "borg1-hooks.toml"
+BORG1_MATCHERS = {
+    "SessionStart": None,
+    "SessionEnd": "*",
+    "PreToolUse": "Bash|Monitor",
+    "PostToolUse": "Bash|Write",
+}
+BORG1_ALLOWED_KEYS = {"name", "matcher", "format", "command", "timeout", "on_failure", "locked"}
 
 GUARD = re.compile(r"^if command -v brot >/dev/null 2>&1; then brot hook (\S+) (\S+); fi$")
 AGY_GUARD = re.compile(
@@ -54,7 +68,12 @@ EXPECTED = {
                     "PreToolUse": "pre-tool",
                     "PostToolUse": "post-tool-use",
                     "Stop": "stop"},
+    "borg1": {"SessionStart": "session-start",
+              "SessionEnd": "session-end",
+              "PreToolUse": "pre-tool",
+              "PostToolUse": "post-tool-use"},
 }
+OPENCODE_PKG = PLUGIN / "opencode" / "package.json"
 MUSE = PLUGIN / ".muse-plugin" / "plugin.json"
 failures = []
 
@@ -79,6 +98,18 @@ def commands(harness):
             for event in AGY_GROUPED_EVENTS:
                 for g in group.get(event, []):
                     for h in g["hooks"]:
+                        out[event] = ["/bin/sh", "-c", h["command"]]
+        return out
+    if harness == "borg1":
+        data = tomllib.loads(BORG1.read_text())
+        out = {}
+        hooks = data.get("hooks", {})
+        if isinstance(hooks, dict):
+            for event, entries in hooks.items():
+                if not isinstance(entries, list):
+                    continue
+                for h in entries:
+                    if isinstance(h, dict) and isinstance(h.get("command"), str):
                         out[event] = ["/bin/sh", "-c", h["command"]]
         return out
     data = json.loads(FILES[harness].read_text())
@@ -177,10 +208,71 @@ def test_antigravity_structure():
 
     print("ok   antigravity" if len(failures) == before else "done antigravity")
 
+def test_borg1_structure():
+    before = len(failures)
+    if not BORG1.is_file():
+        fail(f"borg1: missing {BORG1.relative_to(ROOT)}")
+        print("done borg1")
+        return
+    try:
+        data = tomllib.loads(BORG1.read_text())
+    except tomllib.TOMLDecodeError as e:
+        fail(f"borg1: invalid TOML in {BORG1.relative_to(ROOT)}: {e}")
+        print("done borg1")
+        return
+
+    if not isinstance(data, dict) or set(data) != {"hooks"}:
+        fail(f"borg1: top-level keys {sorted(data) if isinstance(data, dict) else type(data)}, want ['hooks']")
+    else:
+        hooks = data["hooks"]
+        if not isinstance(hooks, dict):
+            fail("borg1: 'hooks' table is not an object")
+        else:
+            want_events = set(EXPECTED["borg1"])
+            got_events = set(hooks)
+            if got_events != want_events:
+                fail(f"borg1: hook events {sorted(got_events)}, want {sorted(want_events)}")
+            seen_names = set()
+            for event, want_matcher in BORG1_MATCHERS.items():
+                entries = hooks.get(event)
+                if not isinstance(entries, list) or len(entries) != 1:
+                    fail(f"borg1 {event}: expected list of 1 hook table, got {entries!r}")
+                    continue
+                entry = entries[0]
+                if not isinstance(entry, dict):
+                    fail(f"borg1 {event}: hook entry is not a table: {entry!r}")
+                    continue
+                unknown = set(entry) - BORG1_ALLOWED_KEYS
+                if unknown:
+                    fail(f"borg1 {event}: unknown keys {sorted(unknown)}")
+                if entry.get("format") != "claude":
+                    fail(f"borg1 {event}: format {entry.get('format')!r}, want 'claude'")
+                if want_matcher is None:
+                    if "matcher" in entry:
+                        fail(f"borg1 {event}: unexpected matcher {entry.get('matcher')!r}, want omitted")
+                elif entry.get("matcher") != want_matcher:
+                    fail(f"borg1 {event}: matcher {entry.get('matcher')!r}, want {want_matcher!r}")
+                name = entry.get("name")
+                if not isinstance(name, str) or not name or name.strip() != name:
+                    fail(f"borg1 {event}: missing or invalid name {name!r}")
+                elif name in seen_names:
+                    fail(f"borg1 {event}: duplicate hook name {name!r}")
+                else:
+                    seen_names.add(name)
+                cmd = entry.get("command")
+                if not isinstance(cmd, str):
+                    fail(f"borg1 {event}: missing or non-string command {cmd!r}")
+                else:
+                    m = GUARD.match(cmd)
+                    if not m or m.groups() != ("borg1", EXPECTED["borg1"][event]):
+                        fail(f"borg1 {event}: command does not match guarded borg1 form: {cmd!r}")
+
+    print("ok   borg1" if len(failures) == before else "done borg1")
+
 def test_missing_brot():
     before = len(failures)
     env = {"PATH": "/usr/bin:/bin", "HOME": tempfile.mkdtemp()}
-    for harness in ("claude-code", "codex", "antigravity"):  # Muse runs argv: no shell guard (design §3.2)
+    for harness in ("claude-code", "codex", "antigravity", "borg1"):  # Muse runs argv: no shell guard (design §3.2)
         for event, argv in commands(harness).items():
             p = subprocess.run(argv, input=b"{}", env=env, capture_output=True)
             if harness == "antigravity":
@@ -200,7 +292,7 @@ def test_stability():
     if os.environ.get("HOOK_CHANGE_FLAGGED") == "1":
         print("skip stability: HOOK_CHANGE_FLAGGED=1")
         return
-    for f in list(FILES.values()) + [AGY_SRC, AGY_GEN, MUSE]:
+    for f in list(FILES.values()) + [AGY_SRC, AGY_GEN, BORG1, MUSE]:
         rel = f.relative_to(ROOT).as_posix()
         old = subprocess.run(["git", "-C", str(ROOT), "show", f"{tags[0]}:{rel}"], capture_output=True)
         if old.returncode != 0:
@@ -214,7 +306,22 @@ def test_stability():
             fail(f"{rel}: changed since {tags[0]}")
     print("ok   stability" if len(failures) == before else "done stability")
 
+def brot_supports_harness(harness, tmp, base_env):
+    """Return True if the installed brot binary recognizes `harness`."""
+    probe_db = tmp / f"probe-{harness}.db"
+    probe_env = dict(base_env, BROT_DB=str(probe_db))
+    subprocess.run(["brot", "object", "list"], env=probe_env, capture_output=True, check=True)
+    p = subprocess.run(["brot", "hook", harness, "probe-support"],
+                       input=b"{}", env=probe_env, capture_output=True)
+    if p.returncode != 0:
+        return False
+    con = sqlite3.connect(probe_db)
+    row = con.execute("SELECT 1 FROM hook_events WHERE harness = ? LIMIT 1", (harness,)).fetchone()
+    con.close()
+    return row is not None
+
 def test_replay():
+    before = len(failures)
     fixtures = os.environ.get("BROT_FIXTURES")
     if not fixtures:
         print("skip replay: BROT_FIXTURES is not set")
@@ -231,16 +338,30 @@ def test_replay():
     n = 0
     for harness in EXPECTED:
         cmds = commands(harness)
-        for fx in sorted((Path(fixtures) / harness).glob("*.json")):
-            if fx.name.endswith(".env.json"):
+        harness_dir = Path(fixtures) / harness
+        fx_files = [
+            fx for fx in sorted(harness_dir.glob("*.json"))
+            if not fx.name.endswith(".env.json") and fx.name.split(".")[0] in cmds
+        ] if harness_dir.is_dir() else []
+        if harness == "borg1":
+            if not fx_files:
+                print(f"skip replay (borg1): no fixtures in {harness_dir}")
                 continue
+            if not brot_supports_harness("borg1", tmp, env):
+                print("skip replay (borg1): installed brot does not support harness 'borg1' yet")
+                continue
+        for fx in fx_files:
             event = fx.name.split(".")[0]
-            if event not in cmds:
-                continue  # an event the plugin does not declare
+            con = sqlite3.connect(db)
+            prev_id = con.execute("SELECT COALESCE(MAX(id), 0) FROM hook_events").fetchone()[0]
+            con.close()
             p = subprocess.run(cmds[event], input=fx.read_bytes(),
                                env=env, capture_output=True)
             con = sqlite3.connect(db)
-            row = con.execute("SELECT harness, event, outcome FROM hook_events ORDER BY id DESC LIMIT 1").fetchone()
+            row = con.execute(
+                "SELECT harness, event, outcome FROM hook_events WHERE id > ? ORDER BY id DESC LIMIT 1",
+                (prev_id,),
+            ).fetchone()
             con.close()
             want = (harness, EXPECTED[harness][event])
             if p.returncode != 0:
@@ -259,14 +380,26 @@ def test_replay():
                 else:
                     if not isinstance(parsed_out, dict):
                         fail(f"replay {harness}/{fx.name}: stdout JSON not an object: {parsed_out!r}")
+            elif harness == "borg1":
+                if p.stderr:
+                    fail(f"replay {harness}/{fx.name}: non-empty stderr {p.stderr!r}")
+                elif p.stdout:
+                    try:
+                        parsed_out = json.loads(p.stdout)
+                    except json.JSONDecodeError as e:
+                        fail(f"replay {harness}/{fx.name}: stdout not valid JSON ({e}): {p.stdout!r}")
+                    else:
+                        if not isinstance(parsed_out, dict):
+                            fail(f"replay {harness}/{fx.name}: stdout JSON not an object: {parsed_out!r}")
             n += 1
-    print(f"ok   replay ({n} payloads)")
+    print(f"ok   replay ({n} payloads)" if len(failures) == before else f"done replay ({n} payloads)")
 
 def test_versions():
     before = len(failures)
     meta = re.search(r'^version = "([^"]+)"', (PLUGIN / "plugin.meta.toml").read_text(), re.M).group(1)
     for f in (MUSE, PLUGIN / ".claude-plugin" / "plugin.json",
-              PLUGIN / ".codex-plugin" / "plugin.json", AGY_MANIFEST):
+              PLUGIN / ".codex-plugin" / "plugin.json", AGY_MANIFEST,
+              OPENCODE_PKG, PLUGIN / "package.json"):
         v = json.loads(f.read_text()).get("version")
         if v != meta:
             fail(f"{f.relative_to(ROOT)}: version {v}, plugin.meta.toml has {meta}")
@@ -279,6 +412,6 @@ def test_corpus_replay():
     spec.loader.exec_module(mod)
     mod.run_eval_corpus_replay(PLUGIN, commands, fail)
 
-for t in (test_text, test_antigravity_structure, test_versions, test_missing_brot, test_stability, test_replay, test_corpus_replay):
+for t in (test_text, test_antigravity_structure, test_borg1_structure, test_versions, test_missing_brot, test_stability, test_replay, test_corpus_replay):
     t()
 sys.exit(1 if failures else 0)

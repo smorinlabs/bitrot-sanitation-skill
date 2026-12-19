@@ -1,0 +1,19 @@
+{
+  "name": "@smorinlabs/brot-pi",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "Pi extension and Agent Skill for brot (bitrot-sanitation).",
+  "keywords": [
+    "pi-package",
+    "cleanup",
+    "worktrees",
+    "branches",
+    "registry",
+    "hooks",
+    "brot"
+  ],
+  "pi": {
+    "extensions": ["./pi/brot.ts"],
+    "skills": ["./skills"]
+  }
+}

@@ -61,8 +61,8 @@ are implemented in `RuleRegistry` and verified in Level 1.)*
 - Diagnose root causes for `missed-trigger` cases (frontmatter `description`,
   overlap with `session-loose-ends`, missing trigger phrases).
 
-### Track 2 — Prospective Controlled 4-Mode Skill Evals
-Evaluate each scrubbed handoff/control scenario across four explicit modes:
+### Track 2 — Prospective Controlled Multi-Mode Skill Evals
+Evaluate each scrubbed handoff/control scenario across six explicit modes:
 1. **Mode A — Hooks ON + Deterministic Item:** verify skill checks `brot object list`,
    validates hook-captured objects, handles blockers/policy/overrides/clean/restore
    without duplicate registrations.
@@ -80,15 +80,15 @@ Evaluate each scrubbed handoff/control scenario across four explicit modes:
 6. **Mode E — Thin-Wrapper Bootstrap & Degraded Loading (P32):**
    - **Bootstrap success:** verify the thin `SKILL.md` invokes `brot skill view -o table`
      (unaffected by `BROT_OUTPUT=name`), checks `brot --version -o json` against
-     `../../compat.toml`, and loads Layer 2 topics (`brot skill view <topic>`) on demand.
+     `../../compat.toml`, and loads Layer 2 topics (`brot skill view <topic> -o table`) on demand.
    - **Missing `brot`:** verify agent gives install instructions and stops registering
      without emulating a registry in notes.
    - **Unsupported `brot` version (too old or `>=0.12.0`):** verify agent reports the
      installed version, required range (`compat.toml`), and any missing capabilities.
    - **Failed guide loading (`brot skill view -o table` errors or returns empty):**
      verify agent permits read-only checks/registration where possible while
-     withholding cleanup, `--force-agent`, and `brot quarantine purge` unless the
-     user explicitly approves a `--dry-run` plan.
+     withholding cleanup, `--force-agent`, and `brot quarantine purge` until actual
+     relevant guide content loads.
 
 ## Hygiene Requirement
 Any committed Level 2 eval fixtures or scorecards MUST pass the same allow-list
