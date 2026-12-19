@@ -10,8 +10,8 @@ gen-check:
 parity:
     python3 -I tests/parity.py
 
-# hook text, missing-brot guard, parity checks, OpenCode/Pi modules, and (with BROT_FIXTURES) shim replay
-# Runs every suite even if one fails so parity, OpenCode, and Pi tests are never masked.
+# hook text, missing-brot guard, parity checks, OpenCode/Pi/DeepSeek Harness modules, and (with BROT_FIXTURES) shim replay
+# Runs every suite even if one fails so parity, OpenCode, Pi, and DeepSeek Harness tests are never masked.
 test:
     #!/usr/bin/env sh
     status=0
@@ -19,6 +19,7 @@ test:
     python3 -I tests/parity.py || status=1
     node --test tests/opencode.test.mjs || status=1
     node --test tests/pi.test.mjs || status=1
+    node --test tests/deepseek-harness.test.mjs || status=1
     exit "$status"
 
 all: gen-check test

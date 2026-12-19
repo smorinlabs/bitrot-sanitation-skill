@@ -2,7 +2,7 @@
 
 **Teach your coding agent to track what it creates and clean up safely with [`brot`](https://github.com/smorinlabs/bitrot-sanitation).**
 
-7 harnesses (**Claude Code** · **Codex** · **Muse** · **OpenCode** · **Antigravity** · **Borg One** · **Pi**) · Thin hooks + disciplined Agent Skill · Install as **Hooks + Skill**, **Hooks only**, or **Skill only**
+8 harnesses (**Claude Code** · **Codex** · **Muse** · **OpenCode** · **Antigravity** · **Borg One** · **Pi** · **DeepSeek Harness**) · Thin hooks + disciplined Agent Skill · Install as **Hooks + Skill**, **Hooks only**, or **Skill only**
 
 [Why](#why-this-layer) · [Hooks vs. Skill](#hooks-vs-skill) · [Agent Session](#see-it-in-an-agent-session) · [The Skill](#what-the-skill-teaches-your-agent) · [Harnesses](#supported-harnesses) · [Install Modes](#choose-how-to-install) · [Install](#installation) · [Verify](#3-verify) · [Docs](#documentation)
 
@@ -12,9 +12,9 @@
 
 [`brot`](https://github.com/smorinlabs/bitrot-sanitation) provides the per-machine SQLite cleanup registry, blockers, and safe-delete CLI—but a CLI on your `PATH` doesn't stop a coding agent from forgetting a worktree after `/compact`, skipping scratch files and cloud resources, or running raw `rm -rf`, `git worktree remove`, `git push --delete`, and `git branch -D`.
 
-This repository is the **agent-facing layer** for `brot`. It connects Claude Code, Codex, Muse, OpenCode, Antigravity, Borg One, and Pi to `brot` through two complementary pieces with distinct jobs:
+This repository is the **agent-facing layer** for `brot`. It connects Claude Code, Codex, Muse, OpenCode, Antigravity, Borg One, Pi, and DeepSeek Harness (`dsh`) to `brot` through two complementary pieces with distinct jobs:
 
-- **Hooks** (`brot hook <harness> <event>`, plus the OpenCode V2 event-mapping module and Pi TypeScript extension) are the **deterministic, zero-token safety net**. They run automatically in the background to capture supported creations, maintain session/subagent lineage and post-compaction reminders, and run the optional linter-configurable pre-tool raw-delete guard.
+- **Hooks** (`brot hook <harness> <event>`, plus the OpenCode V2 event-mapping module, Pi TypeScript extension, and DeepSeek Harness Cordis plugin) are the **deterministic, zero-token safety net**. They run automatically in the background to capture supported creations, maintain session/subagent lineage and post-compaction reminders, and run the optional linter-configurable pre-tool raw-delete guard.
 - **The `brot` Agent Skill** ([`plugins/brot/skills/brot/SKILL.md`](plugins/brot/skills/brot/SKILL.md)) is the **judgment and workflow layer**. It teaches the agent how to fill every blind spot hooks cannot see, validate hook registrations, manage blockers, follow your cleanup policy and safety boundaries, restore soft-deleted items, adopt orphans safely, and write end-of-session reports.
 
 ---
@@ -33,7 +33,7 @@ This repository is the **agent-facing layer** for `brot`. It connects Claude Cod
 | **Preventing raw deletes** | Opt-in `[guard]` pre-tool check (`off` by default; `warn`/`block` per rule across `G101`–`G306`; turn off all guards with `[guard] enabled = false`; fail-open) | Enforces the iron law (*never raw-delete tracked objects; register unregistered items first*) even when `[guard]` is off |
 | **Cleanup consent & risk handling** | None (hooks never delete anything) | Inspects effective `[clean] policy` and `brot object clean <id> --dry-run` before cleanup; honors confirmation rules, hard stops, `ignored, deleted` warnings, and `--force-agent` limits |
 | **Reminders & session lineage** | Records session/subagent links; injects cleared/open agent blockers on `session-start` and bounded objects + blockers on `post-compact` *(except Antigravity; Borg One re-injects via `SessionStart` with `source: "compact"`)* | Manages checked & agent blockers, adopts dead-session orphans explicitly, hands off `brot session link`, and writes the end-of-session report |
-| **Missing `brot` / inactive hooks** | Fail open without blocking tool calls *(Claude Code/Codex/Borg One exit `0`; Antigravity prints `{}`; OpenCode and Pi catch spawn errors; Muse fails non-blockingly)* | If `brot` is missing: gives install instructions and **stops registering**. If `brot` works but hooks aren't firing: diagnoses via `brot doctor`, reports once per session, and continues registering manually |
+| **Missing `brot` / inactive hooks** | Fail open without blocking tool calls *(Claude Code/Codex/Borg One exit `0`; Antigravity prints `{}`; OpenCode, Pi, and DeepSeek Harness catch spawn errors; Muse fails non-blockingly)* | If `brot` is missing: gives install instructions and **stops registering**. If `brot` works but hooks aren't firing: diagnoses via `brot doctor`, reports once per session, and continues registering manually |
 
 ---
 
@@ -43,9 +43,9 @@ This repository is the **agent-facing layer** for `brot`. It connects Claude Cod
 
 Every deterministic hook rule lives in `brot`'s central rule registry (`38` built-in rules plus user-defined `[[recognize.custom-rules]]` `UC001`–`UC999` and `[[guard.custom-rules]]` `UG001`–`UG999` in your user/system `brot_config.toml`) with both a Ruff-style fixed code (`C101`–`C401` capture, `G101`–`G306` guard, `P101`–`P107` parse) and a descriptive name. On **`brot 0.10+`** (when `brot --version -o json` reports `"rule-registry"` / `"custom-rules"`), run `brot rule list`, `brot rule list --source custom`, `brot rule view G104`, or `brot rule explain "<cmd>"` anytime to inspect exact matching criteria and effective states *(on `brot 0.9.x`, inspect settings via `brot config view --show-origin`)*.
 
-- **Best-effort auto-capture (`C101`–`C401`, `[recognize.rules]`):** Default-on capture records `git worktree add` (`C101`/`C102`), Claude Code `EnterWorktree` (`C108`), `git branch` / `git checkout -b` / `git switch -c` (`C103`–`C105`), `gh pr create` (`C201`), REST `gh api .../pulls` (`C202`), Codex GitHub MCP PRs (`C203`), and new files outside a git repo (`C301`, Claude Code `Write`, Borg One `Write` when `file_created` is `true`, Codex `apply_patch`, OpenCode pre-stat, and Antigravity `write_file`/`write_to_file`, subject to exclusions) as `needs_validation`. Opt-in rules also cover `git push` remote branches (`C106`), out-of-repo `git`/`gh repo` clones (`C107`), and shell file redirects/`mktemp` (`C302`), while `[recognize.parse]` (`P101`–`P107`) normalizes absolute binary paths, `sh -c`/`bash -lc` wrappers, multiline `gh` `hint:` blocks/upgrade banners/filter pipes, `set -e` & sequential `cd` chains, static `NAME=val` assignments, and transparent wrappers (`env`/`command`/`sudo`/subshells). Disable all auto-capture with `[recognize] enabled = false`.
-- **Reminders across sessions & compaction:** `session-start` reminds the agent of newly cleared blockers and still-open agent blockers (when any exist), and on Claude Code `SessionStart(compact)`, Borg One `SessionStart(compact)`, and `post-compact` (Codex, Muse, OpenCode, Pi) re-injects a bounded summary of tracked objects, newly cleared blockers, and all open blockers from stored rows.
-- **Opt-in raw-delete guard (`G101`–`G306`, `[guard.rules]`):** When `[guard] mode` is `warn` or `block` (default `off`) with a valid config and initialized database, `pre-tool` warns or blocks recognized raw deletes (`rm`/`rmdir`/`unlink` `G301`, `trash`/`mv … ~/.Trash` `G302`, `find … -delete`/`-exec rm` `G303`, inline Python/Node deletes `G305`, Codex `apply_patch` deletes `G306`, `git worktree remove` `G101`, `git worktree prune` `G102`, Claude `ExitWorktree` `G106`, `git branch -d/-D` `G103`, `git update-ref -d` `G105`, `git push --delete` `G104`, `gh pr close` `G201`, opt-in `gh pr merge --delete-branch` `G202`, `gh api` ref-delete & PR-close `G203`/`G204`, Codex MCP PR close `G205`, and `[deny]` paths `G304`). Configure any rule individually by code or name (`block` / `warn` / `ignore`), or turn off **all** guards in one line with `[guard] enabled = false`. *(On OpenCode and Pi, `deny` blocks immediately while `warn` queues a warning for the next context callback.)*
+- **Best-effort auto-capture (`C101`–`C401`, `[recognize.rules]`):** Default-on capture records `git worktree add` (`C101`/`C102`), Claude Code `EnterWorktree` (`C108`), `git branch` / `git checkout -b` / `git switch -c` (`C103`–`C105`), `gh pr create` (`C201`), REST `gh api .../pulls` (`C202`), Codex GitHub MCP PRs (`C203`), and new files outside a git repo (`C301`, Claude Code `Write`, Borg One `Write` when `file_created` is `true`, Codex `apply_patch`, OpenCode pre-stat, Antigravity `write_file`/`write_to_file`, and DeepSeek Harness `write` create & `str_replace_editor` create, subject to exclusions) as `needs_validation`. Opt-in rules also cover `git push` remote branches (`C106`), out-of-repo `git`/`gh repo` clones (`C107`), and shell file redirects/`mktemp` (`C302`), while `[recognize.parse]` (`P101`–`P107`) normalizes absolute binary paths, `sh -c`/`bash -lc` wrappers, multiline `gh` `hint:` blocks/upgrade banners/filter pipes, `set -e` & sequential `cd` chains, static `NAME=val` assignments, and transparent wrappers (`env`/`command`/`sudo`/subshells). Disable all auto-capture with `[recognize] enabled = false`.
+- **Reminders across sessions & compaction:** `session-start` reminds the agent of newly cleared blockers and still-open agent blockers (when any exist), and on Claude Code `SessionStart(compact)`, Borg One `SessionStart(compact)`, and `post-compact` (Codex, Muse, OpenCode, Pi, DeepSeek Harness) re-injects a bounded summary of tracked objects, newly cleared blockers, and all open blockers from stored rows.
+- **Opt-in raw-delete guard (`G101`–`G306`, `[guard.rules]`):** When `[guard] mode` is `warn` or `block` (default `off`) with a valid config and initialized database, `pre-tool` warns or blocks recognized raw deletes (`rm`/`rmdir`/`unlink` `G301`, `trash`/`mv … ~/.Trash` `G302`, `find … -delete`/`-exec rm` `G303`, inline Python/Node deletes `G305`, Codex `apply_patch` deletes `G306`, `git worktree remove` `G101`, `git worktree prune` `G102`, Claude `ExitWorktree` `G106`, `git branch -d/-D` `G103`, `git update-ref -d` `G105`, `git push --delete` `G104`, `gh pr close` `G201`, opt-in `gh pr merge --delete-branch` `G202`, `gh api` ref-delete & PR-close `G203`/`G204`, Codex MCP PR close `G205`, and `[deny]` paths `G304`). Configure any rule individually by code or name (`block` / `warn` / `ignore`), or turn off **all** guards in one line with `[guard] enabled = false`. *(On OpenCode and Pi, `deny` blocks immediately while `warn` queues a warning for the next context callback; on DeepSeek Harness, `deny` returns `{ kind: "deny" }` from `tools/pre-execute` and `warn` attaches an additional context message on `tools/post-execute`.)*
 
 ### What you ask your agent (with the `brot` skill)
 
@@ -101,6 +101,7 @@ For CLI flags, `brot skill install` / `status` / `uninstall`, full `brot_config.
 | **Antigravity** | `plugins/brot/hooks.json` (from `hooks/antigravity-hooks.json`), `.antigravity-plugin/plugin.json`, `.agents/plugins.json`, + skill | 4 events (`SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`); requires **Antigravity `>= 1.5.32`** for `v0.2.0+` `PreToolUse` (older `<= 1.5.24` processes treat `{}` as deny); no `SessionEnd`, `PostCompact`, or subagent hooks; PRs created via `gh pr create` must be registered manually; emits `{}` when `brot` is absent | None (runs when enabled; `agy plugin enable brot` if disabled) |
 | **Borg One (`borg1`)** | `plugins/brot/hooks/borg1-hooks.toml` + skill | 4 events (`SessionStart` covering `startup`/`resume`/`fork`/`clear`/`compact` + subagents, `SessionEnd` with `matcher = "*"` for `subagent_complete`, `PreToolUse` on `Bash\|Monitor`, `PostToolUse` on `Bash\|Write` with `tool_ok`, `tool_stdout`, `file_created`); all `format = "claude"`; requires a `brot` build with native `borg1` support (post-`0.10.0`) | None for `~/.borg1/config.toml` (user hooks); repo trust (`borg1 trust allow` / `/trust on`) for `<repo>/.borg1/config.toml` |
 | **Pi** | `plugins/brot/pi/brot.ts`, `plugins/brot/package.json` + skill | 5 events (`session_start`, `session_shutdown`, `tool_call`, `tool_result`, `session_compact`) + non-mutating `context` injection; handles `/new`, `/fork`, CLI `--fork`, `post-compact`, and `pre-tool` (`deny` blocks via `{ block: true, reason }`, `warn` queues for next `context`); `write` tool and `powershell` require explicit registration; no built-in subagent hooks; requires a `brot` build with native `pi` support (post-`0.10.0`) | None globally; project-local `.pi/` requires project trust |
+| **DeepSeek Harness (`dsh`)** | `plugins/brot/deepseek-harness/` (`brot.mjs`, `package.json`, `cordis.patch.yml` `dsh.bundle`) + skill | Native in-process Cordis plugin (`agent/created`, `agent/disposed`, `tools/pre-execute`, `tools/post-execute`, `tools/result`, `subagent/start`, `subagent/end`, `session/event` `compaction/end`); runs outside `dsh`'s workspace shell sandbox; handles `bash`/`pwsh` (one-shot & PTY), structured `write` create/update, `str_replace_editor` create, skips remote `host` calls; `DSH_SESSION_ID` attribution; requires a `brot` build with native `deepseek-harness` support (post-`0.10.0`) | None (loads as code in `cordis.patch.yml` or profile bundle; disable via `disabled: true`) |
 
 ---
 
@@ -110,7 +111,7 @@ You always install the **`brot` CLI** first, then pick your integration mode (le
 
 | Mode | What you get | Best when… |
 |---|---|---|
-| **[Mode A: Hooks + Skill *(Recommended)*](#mode-a-hooks-and-skill-recommended)** | Full plugin: best-effort auto-capture, session/subagent lineage, reminders, opt-in `[guard]`, *plus* the `brot` skill's judgment and wrap-up workflows. | You use Claude Code, Codex, Muse, OpenCode, Antigravity, Borg One, or Pi and want the complete workflow. |
+| **[Mode A: Hooks + Skill *(Recommended)*](#mode-a-hooks-and-skill-recommended)** | Full plugin: best-effort auto-capture, session/subagent lineage, reminders, opt-in `[guard]`, *plus* the `brot` skill's judgment and wrap-up workflows. | You use Claude Code, Codex, Muse, OpenCode, Antigravity, Borg One, Pi, or DeepSeek Harness and want the complete workflow. |
 | **[Mode B: Hooks only (no skill)](#mode-b-hooks-only-no-skill)** | Passive auto-tracking, session/subagent lineage, reminders, and opt-in `[guard]` without adding the skill to agent context. | You prefer driving validation and cleanup yourself from the `brot` CLI. |
 | **[Mode C: Skill only (no hooks)](#mode-c-skill-only-no-hooks)** | Full agent skill workflows (explicit registration, blockers, policy-compliant `--dry-run` cleanup, restore, orphan adoption, end reports) with zero hooks running. | Hooks are disabled/restricted, you want zero hook approval steps, or you use another Agent Skills client. |
 
@@ -215,12 +216,29 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.pi/agent/skills/brot
 
 *(Or install as a Pi package directly: `pi install "$CLONE_DIR/plugins/brot"`.)*
 
+**DeepSeek Harness (`dsh`)** *(requires a `brot` build with native `deepseek-harness` (`Harness::DeepSeekHarness`) support, post-`0.10.0`; symlink the skill into `~/.dsh/skills/brot` or `~/.agents/skills/brot`, and mount the Cordis plugin globally in `~/.dsh/cordis.patch.yml` or per-profile via `dsh plugin --profile <name> add`)*:
+
+```sh
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+mkdir -p ~/.dsh/skills
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.dsh/skills/brot
+```
+
+Add this entry to `~/.dsh/cordis.patch.yml` (global across all profiles), or run `dsh plugin --profile <name> add "$CLONE_DIR/plugins/brot/deepseek-harness"`:
+
+```yaml
+- insert:
+    - id: brot
+      name: /absolute/path/to/bitrot-sanitation-skill/plugins/brot/deepseek-harness/brot.mjs
+```
 #### Mode B: Hooks Only (No Skill)
 
 Wire only the hook definitions from `plugins/brot/` into your harness, skipping `skills/brot`:
 
 - **OpenCode:** run `opencode plugin add 'github:smorinlabs/bitrot-sanitation-skill#main::path:plugins/brot/opencode'` (or symlink [`plugins/brot/opencode`](plugins/brot/opencode) into `~/.config/opencode/plugins/brot`).
 - **Pi:** symlink only [`plugins/brot/pi/brot.ts`](plugins/brot/pi/brot.ts) into `~/.pi/agent/extensions/brot.ts` *(requires a `brot` build with native `pi` (`Harness::Pi`) support, post-`0.10.0`, e.g. `feat/pi-harness-support` until released)*.
+- **DeepSeek Harness (`dsh`):** clone this repo (or point `CLONE_DIR` to an existing clone's absolute path), then add only the `"$CLONE_DIR/plugins/brot/deepseek-harness/brot.mjs"` entry in `${DSH_HOME:-~/.dsh}/cordis.patch.yml` (or run `dsh plugin --profile <name> add "$CLONE_DIR/plugins/brot/deepseek-harness"`), skipping `${DSH_HOME:-~/.dsh}/skills/brot` *(requires a `brot` build with native `deepseek-harness` support, post-`0.10.0`)*.
 - **Claude Code / Codex / Antigravity:** merge [`plugins/brot/hooks/hooks.json`](plugins/brot/hooks/hooks.json), [`plugins/brot/hooks/codex-hooks.json`](plugins/brot/hooks/codex-hooks.json), or [`plugins/brot/hooks.json`](plugins/brot/hooks.json) into your harness's hooks config *(Antigravity `v0.2.0+` hooks require Antigravity `>= 1.5.32`)*.
 - **Borg One (`borg1`):** merge [`plugins/brot/hooks/borg1-hooks.toml`](plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded) or `<repo>/.borg1/config.toml` (project hooks, requires repo trust via `borg1 trust allow`).
 - **Muse:** install a local plugin containing only `capabilities.hooks` from [`plugins/brot/.muse-plugin/plugin.json`](plugins/brot/.muse-plugin/plugin.json), then run `muse plugins approve brot`.
@@ -239,7 +257,7 @@ git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 Then symlink into the skills directory your harness reads:
 
 ```sh
-# Shared Agent Skills dir (Antigravity, Borg One, Codex, Muse, OpenCode v2.5.1+, Pi, and tools reading ~/.agents/skills)
+# Shared Agent Skills dir (Antigravity, Borg One, Codex, DeepSeek Harness, Muse, OpenCode v2.5.1+, Pi, and tools reading ~/.agents/skills)
 mkdir -p ~/.agents/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 ```
@@ -248,6 +266,12 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 # Borg One (optional user-native skills dir, takes precedence over ~/.agents/skills)
 mkdir -p ~/.borg1/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.borg1/skills/brot
+```
+
+```sh
+# DeepSeek Harness (dsh-specific skills directory)
+mkdir -p ~/.dsh/skills
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.dsh/skills/brot
 ```
 
 ```sh
@@ -262,7 +286,7 @@ mkdir -p ~/.config/opencode/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
-*(For Agent Skills clients outside the recognized harnesses—and for Pi until a `brot` build with native `Harness::Pi` support is installed—set a stable `BROT_SESSION=other:<session-id>` (e.g., `BROT_SESSION="other:$PI_SESSION_ID"`) so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
+*(For Agent Skills clients outside the 8 recognized harnesses—and for Borg One, Pi, or DeepSeek Harness on `brot <= 0.10.0`, which predates native `BORG1_SESSION_ID` / `PI_SESSION_ID` / `DSH_SESSION_ID` support—export a stable `BROT_SESSION=other:<session-id>` in a persistent shell (e.g., `export BROT_SESSION="other:$BORG1_SESSION_ID"`, `export BROT_SESSION="other:$PI_SESSION_ID"`, or `export BROT_SESSION="other:$DSH_SESSION_ID"`) or pass `--session other:<session-id>` on each command so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
 
 ### 3. Verify
 
@@ -285,6 +309,7 @@ Upgrading the **`brot` CLI binary alone** requires **zero** hook re-approval on 
 | **Antigravity** | `agy plugin uninstall brot` | `git -C "$CLONE_DIR" pull && agy plugin install "$CLONE_DIR/plugins/brot"` *(requires Antigravity `>= 1.5.32`; restart older `<= 1.5.24` sessions)* |
 | **Borg One (`borg1`)** | Remove the `brot-*` hook entries from `~/.borg1/config.toml` (and any `<repo>/.borg1/config.toml` where project hooks were added) and remove the `~/.agents/skills/brot` (or `~/.borg1/skills/brot`) symlink | `git -C "$CLONE_DIR" pull` (re-merge `plugins/brot/hooks/borg1-hooks.toml` only if release notes flag a hook change) |
 | **Pi** | Remove both symlinks in `~/.pi/agent/` (or `pi remove "$CLONE_DIR/plugins/brot"`) | `git -C "$CLONE_DIR" pull` |
+| **DeepSeek Harness (`dsh`)** | Remove the `brot` entry from `~/.dsh/cordis.patch.yml` (or `dsh plugin --profile <name> remove brot-deepseek-harness`) and remove `~/.dsh/skills/brot` | `git -C "$CLONE_DIR" pull` (re-add if installed via `dsh plugin add`) |
 
 For **Mode B (Hooks only)** and **Mode C (Skill only)** upgrade/uninstall steps—and full Codex/Muse hash-invalidation notes—see **[`docs/installation.md`](docs/installation.md)**. *(Do not use the Mode A Muse marketplace command on a Mode B local hooks-only bundle unless you intend to switch to Hooks + Skill.)*
 
@@ -306,7 +331,7 @@ For **Mode B (Hooks only)** and **Mode C (Skill only)** upgrade/uninstall steps�
 ```sh
 just gen        # regenerate Claude Code, Codex, and Antigravity manifests (harness-kit)
 just gen-check  # fail if any generated manifest is stale
-just test       # hook text, thin-wrapper & CLI parity, Antigravity & Borg One structure, missing-brot guard, OpenCode & Pi modules
+just test       # hook text, thin-wrapper & CLI parity, Antigravity & Borg One structure, missing-brot guard, versions, OpenCode, Pi & DeepSeek Harness modules
 BROT_FIXTURES=<brot-checkout>/tests/fixtures/hooks just test   # also replay captured payloads
 agy plugin validate ./plugins/brot   # 0 errors (warns only on Claude's hooks/hooks.json)
 borg1 skills validate ./plugins/brot/skills/brot  # validate Agent Skill frontmatter in Borg One (when borg1 is installed)

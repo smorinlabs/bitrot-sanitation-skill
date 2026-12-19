@@ -1,0 +1,14 @@
+{
+  "name": "brot-deepseek-harness",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "Cordis plugin connecting DeepSeek Harness (dsh) to the brot CLI",
+  "exports": {
+    ".": "./brot.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
