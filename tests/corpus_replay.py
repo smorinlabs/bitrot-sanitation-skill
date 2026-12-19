@@ -134,12 +134,31 @@ def _test_matcher_routing_matrix(
 ) -> int:
     """Explicit positive + negative matcher routing checks (Claude P1-6, Codex #7)."""
     checks = [
-        ("claude-code", "PreToolUse", ["Bash"], ["Write", "Read", "Edit", "Agent", "Glob", "Grep"]),
-        ("claude-code", "PostToolUse", ["Bash", "Write"], ["Read", "Edit", "Agent", "Glob", "Grep"]),
-        ("claude-code", "PostToolUseFailure", ["Bash", "Write"], ["Read", "Edit", "Agent"]),
-        ("codex", "PreToolUse", ["Bash"], ["apply_patch", "Read", "Write"]),
-        # Codex `PostToolUse` intentionally has no tool matcher (accepts all tools; brot ignores `apply_patch`).
-        ("codex", "PostToolUse", ["Bash", "apply_patch"], []),
+        (
+            "claude-code",
+            "PreToolUse",
+            ["Bash", "ExitWorktree"],
+            ["Write", "Read", "Edit", "Agent", "Glob", "Grep", "EnterWorktree"],
+        ),
+        (
+            "claude-code",
+            "PostToolUse",
+            ["Bash", "Write", "EnterWorktree"],
+            ["Read", "Edit", "Agent", "Glob", "Grep", "ExitWorktree"],
+        ),
+        ("claude-code", "PostToolUseFailure", ["Bash", "Write", "EnterWorktree"], ["Read", "Edit", "Agent"]),
+        (
+            "codex",
+            "PreToolUse",
+            ["Bash", "apply_patch", "mcp__codex_apps__github_update_pull_request"],
+            ["Read", "Write", "mcp__codex_apps__github_fetch_workflow_job_logs"],
+        ),
+        (
+            "codex",
+            "PostToolUse",
+            ["Bash", "apply_patch", "mcp__codex_apps__github_create_pull_request"],
+            ["Read", "mcp__codex_apps__github_fetch_workflow_job_logs"],
+        ),
         ("antigravity", "PreToolUse", ["run_command"], ["write_file", "write_to_file", "read_file", "edit_file"]),
         (
             "antigravity",
@@ -147,8 +166,8 @@ def _test_matcher_routing_matrix(
             ["run_command", "write_file", "write_to_file"],
             ["read_file", "edit_file", "view_file"],
         ),
-        ("muse", "PreToolUse", ["bash"], []),
-        ("muse", "PostToolUse", ["bash", "write_file"], []),
+        ("muse", "PreToolUse", ["bash", "shell"], []),
+        ("muse", "PostToolUse", ["bash", "shell", "write_file"], []),
     ]
     count = 0
     for harness, event, allow_tools, deny_tools in checks:
@@ -539,8 +558,11 @@ def _native_payload(
             tool = "Bash"
         elif harness == "codex":
             ev = "PostToolUse"
+            plain = step.get("codex_plain_response")
             synth = step.get("codex_synthetic_exit_code")
-            if synth is not None:
+            if plain is not None:
+                resp = plain
+            elif synth is not None:
                 resp = {"stdout": stdout, "stderr": "failed", "exit_code": synth}
             elif failed:
                 resp = ""  # Authentic Codex plain-string response (no exit code!)
@@ -558,15 +580,23 @@ def _native_payload(
         elif harness == "muse":
             ev = "PostToolUseFailure" if failed else "PostToolUse"
             eff_sid = child_id or sub_id or sid
+            tool_name = step.get("muse_tool_name") or "bash"
             v = {
                 "session_id": eff_sid,
                 "hook_event_name": ev,
                 "cwd": cwd,
-                "tool_name": "bash",
+                "tool_name": tool_name,
                 "tool_input": {"command": cmd, "workdir": muse_rel_wd or cwd},
             }
             if failed:
                 v["error"] = "exit 1"
+            elif step.get("muse_bg_running"):
+                v["tool_response"] = json.dumps({
+                    "command": cmd,
+                    "execution_state": "background_running",
+                    "output": stdout,
+                    "truncated": False,
+                })
             else:
                 v["tool_response"] = json.dumps({
                     "command": cmd,
@@ -578,7 +608,7 @@ def _native_payload(
             if sub_id:
                 v["subagent_id"] = sub_id
                 extra_env["MUSE_SESSION_ID"] = sid
-            tool = "bash"
+            tool = tool_name
         else:
             ev = "PostToolUse"
             args = {"CommandLine": cmd} if agy_omit_cwd else {"CommandLine": cmd, "Cwd": cwd}
@@ -617,7 +647,12 @@ def _native_payload(
                 {},
             )
         if harness == "codex":
-            # Authentic documented Codex apply_patch: matcher `"Bash"` intentionally excludes it!
+            if change == "created":
+                patch_cmd = f"*** Begin Patch\n*** Add File: {path}\n+hi\n*** End Patch\n"
+                patch_resp = f"Success. Updated the following files:\nA {path}\n"
+            else:
+                patch_cmd = f"*** Begin Patch\n*** Update File: {path}\n@@\n-old\n+hi\n*** End Patch\n"
+                patch_resp = f"Success. Updated the following files:\nM {path}\n"
             return (
                 "PostToolUse",
                 "apply_patch",
@@ -626,7 +661,8 @@ def _native_payload(
                     "hook_event_name": "PostToolUse",
                     "cwd": cwd,
                     "tool_name": "apply_patch",
-                    "tool_input": {"command": f"*** Begin Patch\n*** Add File: {path}\n+hi\n*** End Patch\n"},
+                    "tool_input": {"command": patch_cmd},
+                    "tool_response": patch_resp,
                 }).encode(),
                 {},
             )
@@ -673,6 +709,97 @@ def _native_payload(
                 "workspacePaths": [cwd],
                 "error": "",
                 "toolCall": {"name": "write_file", "args": args},
+            }).encode(),
+            {},
+        )
+
+    if kind == "enter-worktree":
+        wt_path = _expand(step["worktree_path"], vars_map)
+        cwd = _expand(step.get("cwd", "{{REPO}}"), vars_map)
+        return (
+            "PostToolUse",
+            "EnterWorktree",
+            json.dumps({
+                "session_id": sid,
+                "hook_event_name": "PostToolUse",
+                "cwd": cwd,
+                "tool_name": "EnterWorktree",
+                "tool_input": {},
+                "tool_response": {
+                    "worktreePath": wt_path,
+                    "worktreeBranch": step.get("worktree_branch"),
+                },
+            }).encode(),
+            {},
+        )
+
+    if kind == "exit-worktree":
+        wt_path = _expand(step["worktree_path"], vars_map)
+        cwd = _expand(step.get("cwd", wt_path), vars_map)
+        return (
+            "PreToolUse",
+            "ExitWorktree",
+            json.dumps({
+                "session_id": sid,
+                "hook_event_name": "PreToolUse",
+                "cwd": cwd,
+                "tool_name": "ExitWorktree",
+                "tool_input": {
+                    "action": step["action"],
+                    "worktreePath": wt_path,
+                },
+            }).encode(),
+            {},
+        )
+
+    if kind == "mcp-pr-create":
+        cwd = _expand(step.get("cwd", "{{REPO}}"), vars_map)
+        return (
+            "PostToolUse",
+            "mcp__codex_apps__github_create_pull_request",
+            json.dumps({
+                "session_id": sid,
+                "hook_event_name": "PostToolUse",
+                "cwd": cwd,
+                "tool_name": "mcp__codex_apps__github_create_pull_request",
+                "tool_input": {"owner": step["owner"], "repo": step["repo"], "title": "feat: mcp"},
+                "tool_response": {"number": step["number"], "html_url": step["url"]},
+            }).encode(),
+            {},
+        )
+
+    if kind == "mcp-pr-close":
+        cwd = _expand(step.get("cwd", "{{REPO}}"), vars_map)
+        return (
+            "PreToolUse",
+            "mcp__codex_apps__github_update_pull_request",
+            json.dumps({
+                "session_id": sid,
+                "hook_event_name": "PreToolUse",
+                "cwd": cwd,
+                "tool_name": "mcp__codex_apps__github_update_pull_request",
+                "tool_input": {
+                    "owner": step["owner"],
+                    "repo": step["repo"],
+                    "pull_number": step["number"],
+                    "state": step.get("state", "closed"),
+                },
+            }).encode(),
+            {},
+        )
+
+    if kind == "patch-delete":
+        path = _expand(step["path"], vars_map)
+        cwd = _expand(step.get("cwd", "{{REPO}}"), vars_map)
+        return (
+            "PreToolUse",
+            "apply_patch",
+            json.dumps({
+                "session_id": sid,
+                "hook_event_name": "PreToolUse",
+                "cwd": cwd,
+                "tool_name": "apply_patch",
+                "tool_input": {"command": f"*** Begin Patch\n*** Delete File: {path}\n*** End Patch\n"},
             }).encode(),
             {},
         )
@@ -907,7 +1034,7 @@ def _replay_one(
                 cfg_overridden = False
 
             kind = step["kind"]
-            if kind == "session-fork":
+            if kind in ("session-fork", "location-shutdown"):
                 continue
 
             if kind == "brot-cli":
@@ -1051,7 +1178,7 @@ def _replay_one(
                 _check_added(ctx, expect, harness, added, step, fail)
                 continue
 
-            if kind == "file-write":
+            if kind in ("file-write", "enter-worktree", "mcp-pr-create"):
                 if step.get("fixture_ops"):
                     _apply_fixture_ops(root, step["fixture_ops"], vars_map)
                 before_objs = _query_objects(db)
@@ -1061,6 +1188,19 @@ def _replay_one(
                 )
                 added = _query_objects(db)[len(before_objs):]
                 _check_added(ctx, expect, harness, added, step, fail)
+                continue
+
+            if kind in ("exit-worktree", "mcp-pr-close", "patch-delete"):
+                ev, tool, payload, extra = _native_payload(harness, step, session_ids[active_alias], vars_map)
+                out = run_routed_hook(
+                    ev, tool, payload, extra, _expected_outcome(expect, harness), ctx, expect_routed=True
+                )
+                dec, msg = _parse_pre_tool_decision(harness, out)
+                if "pre_tool_decision" in expect and dec != expect["pre_tool_decision"]:
+                    fail(f"{ctx}: pre-tool decision {dec!r} != {expect['pre_tool_decision']!r}; stdout={out!r}")
+                for rid in expect.get("pre_tool_rule_ids") or []:
+                    if rid not in msg:
+                        fail(f"{ctx}: guard message missing rule ID {rid!r}; msg={msg!r}")
                 continue
 
             fail(f"{ctx}: unhandled step kind {kind!r}")
