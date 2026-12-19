@@ -143,10 +143,15 @@ def _test_matcher_routing_matrix(
         (
             "claude-code",
             "PostToolUse",
-            ["Bash", "Write", "EnterWorktree"],
-            ["Read", "Edit", "Agent", "Glob", "Grep", "ExitWorktree"],
+            ["Bash", "Write", "EnterWorktree", "ExitWorktree"],
+            ["Read", "Edit", "Agent", "Glob", "Grep"],
         ),
-        ("claude-code", "PostToolUseFailure", ["Bash", "Write", "EnterWorktree"], ["Read", "Edit", "Agent"]),
+        (
+            "claude-code",
+            "PostToolUseFailure",
+            ["Bash", "Write", "EnterWorktree", "ExitWorktree"],
+            ["Read", "Edit", "Agent"],
+        ),
         (
             "codex",
             "PreToolUse",
@@ -156,7 +161,12 @@ def _test_matcher_routing_matrix(
         (
             "codex",
             "PostToolUse",
-            ["Bash", "apply_patch", "mcp__codex_apps__github_create_pull_request"],
+            [
+                "Bash",
+                "apply_patch",
+                "mcp__codex_apps__github_create_pull_request",
+                "mcp__codex_apps__github_update_pull_request",
+            ],
             ["Read", "mcp__codex_apps__github_fetch_workflow_job_logs"],
         ),
         ("antigravity", "PreToolUse", ["run_command"], ["write_file", "write_to_file", "read_file", "edit_file"]),
@@ -290,6 +300,13 @@ def _apply_fixture_ops(root: Path, ops: list[dict], vars_map: dict[str, str]) ->
                 shutil.rmtree(path)
             elif path.exists() or path.is_symlink():
                 path.unlink()
+        elif kind == "remove-worktree":
+            repo = _resolve_contained(root, op["repo"], vars_map)
+            path = _resolve_contained(root, op["path"], vars_map)
+            _must_git(repo, ["worktree", "remove", "--force", str(path)])
+        elif kind == "prune-worktree":
+            repo = _resolve_contained(root, op["repo"], vars_map)
+            _must_git(repo, ["worktree", "prune"])
         else:
             raise ValueError(f"unsupported fixture op: {kind}")
 
@@ -326,6 +343,20 @@ def _write_config(cfg_home: Path, cfg: dict, vars_map: dict[str, str]) -> None:
         lines.append("\n[guard.rules]")
         for k, v in grules.items():
             lines.append(f'{json.dumps(k)} = {json.dumps(v)}')
+    if "close_enabled" in cfg or cfg.get("close_custom_rules") or cfg.get("close_rules"):
+        lines.append("")
+        lines.append("[close]")
+        if "close_enabled" in cfg:
+            lines.append(f'enabled = {"true" if cfg["close_enabled"] else "false"}')
+        for cr in cfg.get("close_custom_rules") or []:
+            lines.append("\n[[close.custom-rules]]")
+            for k, v in cr.items():
+                lines.append(f"{k} = {_toml_val(v, vars_map)}")
+        crules = cfg.get("close_rules") or {}
+        if crules:
+            lines.append("\n[close.rules]")
+            for k, v in crules.items():
+                lines.append(f'{json.dumps(k)} = {json.dumps(v)}')
     lines.extend([
         "",
         "[recognize]",
@@ -824,6 +855,63 @@ def _native_payload(
             {},
         )
 
+    if kind == "post-exit-worktree":
+        wt_path = _expand(step["worktree_path"], vars_map)
+        cwd = _expand(step.get("cwd", "{{REPO}}"), vars_map)
+        action = step["action"]
+        return (
+            "PostToolUse",
+            "ExitWorktree",
+            json.dumps({
+                "session_id": sid,
+                "hook_event_name": "PostToolUse",
+                "cwd": cwd,
+                "tool_name": "ExitWorktree",
+                "tool_input": {"action": action, "worktreePath": wt_path},
+                "tool_response": {"action": action, "worktreePath": wt_path},
+            }).encode(),
+            {},
+        )
+
+    if kind == "post-mcp-pr-close":
+        cwd = _expand(step.get("cwd", "{{REPO}}"), vars_map)
+        state = step.get("state", "closed")
+        resp = step.get("tool_response", {"number": step["number"], "state": state})
+        return (
+            "PostToolUse",
+            "mcp__codex_apps__github_update_pull_request",
+            json.dumps({
+                "session_id": sid,
+                "hook_event_name": "PostToolUse",
+                "cwd": cwd,
+                "tool_name": "mcp__codex_apps__github_update_pull_request",
+                "tool_input": {
+                    "repository_full_name": f'{step["owner"]}/{step["repo"]}',
+                    "pr_number": step["number"],
+                    "state": state,
+                },
+                "tool_response": resp,
+            }).encode(),
+            {},
+        )
+
+    if kind == "post-patch-delete":
+        path = _expand(step["path"], vars_map)
+        cwd = _expand(step.get("cwd", "{{REPO}}"), vars_map)
+        return (
+            "PostToolUse",
+            "apply_patch",
+            json.dumps({
+                "session_id": sid,
+                "hook_event_name": "PostToolUse",
+                "cwd": cwd,
+                "tool_name": "apply_patch",
+                "tool_input": {"command": f"*** Begin Patch\n*** Delete File: {path}\n*** End Patch\n"},
+                "tool_response": f"Success. Updated the following files:\nD {path}\n",
+            }).encode(),
+            {},
+        )
+
     return (None, None, b"", {})
 
 
@@ -883,6 +971,47 @@ def _session_liveness(db: Path, harness: str, sid: str) -> str | None:
             (harness, sid),
         ).fetchone()
         return row[0] if row else None
+    finally:
+        con.close()
+
+
+def _query_close_info(db: Path, oid: int) -> tuple:
+    con = sqlite3.connect(db)
+    try:
+        return con.execute(
+            "SELECT status, close_verified, close_rule, close_prior_status, close_bypass "
+            "FROM objects WHERE id = ?",
+            (oid,),
+        ).fetchone()
+    finally:
+        con.close()
+
+
+def _max_action_id(db: Path) -> int:
+    con = sqlite3.connect(db)
+    try:
+        row = con.execute("SELECT COALESCE(MAX(id), 0) FROM action_log").fetchone()
+        return int(row[0]) if row else 0
+    finally:
+        con.close()
+
+
+def _has_new_clean_hook_action(db: Path, oid: int, rule_code: str, after_id: int) -> bool:
+    con = sqlite3.connect(db)
+    try:
+        rows = con.execute(
+            "SELECT detail FROM action_log "
+            "WHERE id > ? AND object_id = ? AND action = 'clean-hook'",
+            (after_id, oid),
+        ).fetchall()
+        for (raw,) in rows:
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                continue
+            if isinstance(parsed, dict) and parsed.get("rule_code") == rule_code:
+                return True
+        return False
     finally:
         con.close()
 
@@ -1083,6 +1212,12 @@ def _replay_one(
                     fail(f"{ctx}: expected non-zero exit for {resolved}")
                 if "error_code" in expect and expect["error_code"] not in (stdout + "\n" + stderr):
                     fail(f"{ctx}: missing error code {expect['error_code']} in output")
+                for needle in expect.get("stdout_contains") or []:
+                    if needle not in stdout:
+                        fail(f"{ctx}: stdout missing {needle!r}; got {stdout!r}")
+                for needle in expect.get("stdout_not_contains") or []:
+                    if needle in stdout:
+                        fail(f"{ctx}: stdout unexpectedly contained {needle!r}; got {stdout!r}")
                 for spec in expect.get("needs_validation_cleared") or []:
                     oid = int(_find_obj_id(db, spec).removeprefix("obj_"))
                     row = next(r for r in _query_objects(db) if r[0] == oid)
@@ -1181,6 +1316,7 @@ def _replay_one(
                 if not run_pre and step.get("fixture_ops"):
                     _apply_fixture_ops(root, step["fixture_ops"], vars_map)
                 before_objs = _query_objects(db)
+                before_action = _max_action_id(db)
                 log_path = state_home / "brot/hook.log"
                 log_offset = log_path.stat().st_size if log_path.exists() else 0
                 ev, tool, payload, extra = _native_payload(harness, step, session_ids[active_alias], vars_map)
@@ -1196,6 +1332,7 @@ def _replay_one(
                         fail(f"{ctx}: hook.log missing {expect['hook_log_contains']!r} in new step records")
                 added = _query_objects(db)[len(before_objs):]
                 _check_added(ctx, expect, harness, added, step, fail)
+                _check_closed(ctx, db, expect, before_action, fail)
                 continue
 
             if kind in ("file-write", "enter-worktree", "mcp-pr-create"):
@@ -1208,6 +1345,17 @@ def _replay_one(
                 )
                 added = _query_objects(db)[len(before_objs):]
                 _check_added(ctx, expect, harness, added, step, fail)
+                continue
+
+            if kind in ("post-exit-worktree", "post-mcp-pr-close", "post-patch-delete"):
+                if step.get("fixture_ops"):
+                    _apply_fixture_ops(root, step["fixture_ops"], vars_map)
+                before_action = _max_action_id(db)
+                ev, tool, payload, extra = _native_payload(harness, step, session_ids[active_alias], vars_map)
+                run_routed_hook(
+                    ev, tool, payload, extra, _expected_outcome(expect, harness), ctx, expect_routed=True
+                )
+                _check_closed(ctx, db, expect, before_action, fail)
                 continue
 
             if kind in ("exit-worktree", "mcp-pr-close", "patch-delete"):
@@ -1244,6 +1392,31 @@ def _check_added(ctx: str, expect: dict, harness: str, added: list[tuple], step:
                     fail(f"{ctx}: expected child owner {expected_child!r}, got {got[6]!r}")
     elif expect.get("zero_new_objects") and added:
         fail(f"{ctx}: expected 0 new objects, got {added}")
+
+
+def _check_closed(ctx: str, db: Path, expect: dict, before_action_id: int, fail) -> None:
+    for item in expect.get("objects_closed") or []:
+        oid = int(_find_obj_id(db, item["spec"]).removeprefix("obj_"))
+        status, verified, rule, prior, bypass = _query_close_info(db, oid)
+        if status != "cleaned":
+            fail(f"{ctx}: expected {item['spec']} closed to 'cleaned', got {status!r}")
+        if verified != item["verified"]:
+            fail(f"{ctx}: close_verified {verified!r} != {item['verified']!r} for {item['spec']}")
+        if rule != item["rule_code"]:
+            fail(f"{ctx}: close_rule {rule!r} != {item['rule_code']!r} for {item['spec']}")
+        if "prior_status" in item and prior != item["prior_status"]:
+            fail(f"{ctx}: close_prior_status {prior!r} != {item['prior_status']!r} for {item['spec']}")
+        if "bypass" in item and bool(bypass) != bool(item["bypass"]):
+            fail(f"{ctx}: close_bypass {bool(bypass)!r} != {item['bypass']!r} for {item['spec']}")
+        if not _has_new_clean_hook_action(db, oid, item["rule_code"], before_action_id):
+            fail(f"{ctx}: missing new clean-hook action_log for {item['spec']} ({item['rule_code']})")
+    for spec, want_st in (expect.get("objects_still_status") or {}).items():
+        oid = int(_find_obj_id(db, spec).removeprefix("obj_"))
+        status, _ver, rule, _prior, _bypass = _query_close_info(db, oid)
+        if status != want_st:
+            fail(f"{ctx}: expected {spec} status {want_st!r}, got {status!r}")
+        if rule is not None:
+            fail(f"{ctx}: expected {spec} close_rule None, got {rule!r}")
 
 
 def run_eval_corpus_replay(plugin_root: Path, commands_fn, fail) -> None:

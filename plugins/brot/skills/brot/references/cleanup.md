@@ -32,18 +32,38 @@ loosen it past the effective user/system/default layer (`BROT203`).
 Never pass `--on-behalf-of user` unless the user explicitly approved that
 cleanup in this session.
 
-### Pre-tool raw-delete guard (`[guard] mode`)
+### Pre-tool raw-delete guard (`[guard] mode`) and non-blocking auto-close capture (`[close]`)
 
 `[guard] mode` is `"off"` (default), `"warn"`, or `"block"`. A project config
 may tighten it (`off` → `warn` → `block`) but never weaken it (`BROT203`). When
 `warn` or `block` is active, `brot hook <harness> pre-tool` inspects raw shell
 deletes (`rm`, `rmdir`, `unlink`, `git worktree remove`, `git branch -d/-D`,
-`gh pr close`) targeting tracked objects or deny-listed paths and either warns
-or blocks the tool call, pointing to `brot object clean <ids>`.
+`gh pr close`, etc.) targeting tracked objects or deny-listed paths and either
+warns or blocks the tool call, pointing to `brot object clean <ids>`.
+
+Independently of `[guard]`, on installations reporting the `auto-close-capture`
+capability in `brot --version -o json`, **`[close]`** (`enabled = true` by
+default; `user`/`system`-only) runs on `PostToolUse` and never blocks
+execution (without that capability, external deletions leave stale records). When a
+recognized delete, close, or merge tool call succeeds (`X101`–`X305` plus
+user-defined `UX001`–`UX999`, including plain `gh pr merge` without
+`--delete-branch`, excluding queued `--auto`/`--merge-queue` merges), `brot`
+marks matching **already-tracked** objects `cleaned` with hook provenance
+(`action = clean-hook`, nested CLI JSON `close.verified = "verified"` after
+local disk/git absence confirmation or `"unverified"` for zero-network
+remote/PR/custom closes, `close.rule`, `close.prior_status`, and
+`close.bypass`). If an out-of-band close bypassed `keep`, open blockers
+(`blocked`), unclaimed `cleaning`, or tampered with a live `quarantined` item,
+reality still wins and `brot` records `close.bypass = true` +
+`close.prior_status` as eval evidence (`brot object list --bypassed`,
+`brot object list --unverified-close`). Claimed `cleaning` objects are left
+intact for the active clean or `brot doctor --fix` claim recovery.
 
 ## The sequence
 
-1. **Plan.** Run `brot object clean <obj> --dry-run` (or `-o json`). It prints
+1. **Plan.** Run `brot object clean <obj> --dry-run` (or
+   `brot object clean <obj> --dry-run -o json` — always keep `--dry-run` when
+   planning; `-o json` alone executes cleanup!). It prints
    `effective_policy`, `risk_class` (`low`, `soft-risk`, `hard-stop`), `mode`,
    the paths/refs touched, `restore_command`, `preserved_branch` (for PRs), and
    every refusal with its key and `risk_class` (for example
@@ -67,9 +87,9 @@ or blocks the tool call, pointing to `brot object clean <ids>`.
 | Type | Soft modes (`low` risk when checks pass) | Hard mode (`soft-risk`) | Undo / notes |
 |---|---|---|---|
 | `file`, `directory` | `quarantine` (default), `trash` (macOS Trash) | `hard` (deleted outright after verified capture) | `quarantine`: `brot object restore <obj>`; `trash`: restore from Trash; `hard`: none |
-| `worktree` | `archive` (HEAD backup ref + staged/unstaged binary patches + untracked files (except ignored ones) and symlinks in central quarantine, status `quarantined`). Git-ignored files (for example `.env`) are not archived: the clean deletes them with the worktree and restore cannot bring them back. The dry run lists each as `ignored, deleted`; report every one to the user before cleaning | `hard` (removes worktree with no backup ref or archive) | `archive`: `brot object restore <obj>` (live worktrees only; stale entries refuse `BROT503`). Without `--mode` or `[delete.mode-by-type].worktree`, default clean pins HEAD under `refs/brot/backup/` and prints a `git worktree add` undo line |
+| `worktree` | `archive` (default for live worktrees: HEAD backup ref + staged/unstaged binary patches + untracked files except ignored ones and symlinks in central quarantine, status `quarantined`; stale entries fall back automatically to `backup-ref`, while explicit `--mode archive` refuses stale entries) or `backup-ref` (lightweight HEAD backup ref). Git-ignored files (for example `.env`) are not archived: the clean deletes them with the worktree and restore cannot bring them back. The dry run lists each as `ignored, deleted`; report every one to the user before cleaning | `hard` (removes worktree with no backup ref or archive) | `archive`: `brot object restore <obj>` (live worktrees only); `backup-ref`: `brot object restore <obj>` |
 | local `branch` | `backup-ref` (default; deletes `refs/heads/<name>` while retaining `refs/brot/backup/<id>/<n>`) | `hard` (deletes without backup ref) | `backup-ref`: `brot object restore <obj>`; `hard`: none |
-| remote `branch` | — (print-only leased push; `--mode` is rejected with `BROT201`) | — | User runs printed `git push --force-with-lease=…` then `brot object mark-cleaned <obj>`; no backup ref |
+| remote `branch` | `backup-ref` (GitHub default; saves `refs/brot/backup/<id>/<n>` and runs a leased remote delete), `print` (non-GitHub default; prints leased push command for human execution) | `hard` (leased remote delete without backup ref) | `backup-ref`: `brot object restore <obj>`; use `--mode print` when human execution is required |
 | `pr` | `close` (sole valid mode; runs `gh pr close` without `--delete-branch`) | — | Preserves remote head branch and records `preserved_branch` in JSON and action log |
 | `cloud` | — (never deleted by `brot`; prints stored delete command) | — | Irreversible (never describe as reversible); user runs printed command then `brot object mark-cleaned <obj>` |
 
@@ -148,12 +168,22 @@ brot session adopt <ses>
 
 ## Cleaned outside brot
 
-If something was already removed by other means, record it with
-`brot object mark-cleaned <obj> --note "…"`. `brot` checks that it is really
-gone and refuses when it still exists.
+Inspect `brot object view <obj>` first: if a post-tool hook already recorded
+`status = cleaned` with `close` metadata (`close.rule` / `close.bypass` /
+`close.verified`), do **not** run `brot object mark-cleaned <obj>`, because
+`mark-cleaned` clears hook close metadata and bypass evidence. Only when the
+object is still outstanding after external removal, record it with
+`brot object mark-cleaned <obj> --note "…"`. `brot` checks existence where
+verifiable (refusing if still present) and accepts unverifiable targets with
+`verified = unverifiable`.
 
 ## Purging
 
-Quarantined items and archived worktrees are kept until a human purges them.
-Never run `brot quarantine purge` unless the user asks. `brot quarantine list`
-shows what is held.
+By default, `brot` retains quarantined items and backup refs per
+`delete.quarantine-retention` (`14d`) and `delete.quarantine-max-size`
+(`10GiB`), and eligible CLI commands opportunistically run background purge
+when `delete.auto-purge = "background"` (set `"notify"` or `"off"` in user
+config to disable automatic purging). Do not guarantee indefinite retention
+without checking `brot config view`, and never run `brot quarantine purge`
+yourself unless the user asks. `brot quarantine list` shows what is currently
+held.
