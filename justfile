@@ -48,15 +48,33 @@ ci-local *args:
     if [ -z "${HOOK_CHANGE_FLAGGED+x}" ]; then
         latest_tag="$(git tag --list 'v*' --sort=-v:refname | head -n 1 || true)"
         if [ -n "$latest_tag" ] && git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
-            hook_paths=(
-                "plugins/brot/hooks/hooks.json"
-                "plugins/brot/hooks/codex-hooks.json"
-                "plugins/brot/hooks/antigravity-hooks.json"
-                "plugins/brot/hooks.json"
-                "plugins/brot/.muse-plugin/plugin.json"
-            )
-            if ! git diff --quiet "$latest_tag" origin/main -- "${hook_paths[@]}" \
-                && git diff --quiet origin/main -- "${hook_paths[@]}"; then
+            if python3 - "$latest_tag" <<'PY'
+    import json, os, subprocess, sys
+    tag = sys.argv[1]
+    files = [
+        "plugins/brot/hooks/hooks.json",
+        "plugins/brot/hooks/codex-hooks.json",
+        "plugins/brot/hooks/antigravity-hooks.json",
+        "plugins/brot/hooks.json",
+        "plugins/brot/.muse-plugin/plugin.json",
+    ]
+    def git_bytes(ref, path):
+        p = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True)
+        return p.stdout if p.returncode == 0 else None
+    def differs(a, b, path):
+        if a is None or b is None:
+            return False
+        if path.endswith(".muse-plugin/plugin.json"):
+            return json.loads(a).get("capabilities", {}).get("hooks") != json.loads(b).get("capabilities", {}).get("hooks")
+        return a != b
+    unreleased = any(differs(git_bytes(tag, f), git_bytes("origin/main", f), f) for f in files)
+    local_dirty = any(
+        differs(git_bytes("origin/main", f), open(f, "rb").read() if os.path.exists(f) else None, f)
+        for f in files
+    )
+    sys.exit(0 if (unreleased and not local_dirty) else 1)
+    PY
+            then
                 echo "[ci-local] Note: origin/main already differs from ${latest_tag} (unreleased hook-change); setting HOOK_CHANGE_FLAGGED=1 (matches push CI)"
                 export HOOK_CHANGE_FLAGGED=1
             fi
