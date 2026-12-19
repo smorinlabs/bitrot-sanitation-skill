@@ -47,10 +47,10 @@ distinct jobs:
 2. Compare `version` with the range in `../../compat.toml` and check reported
    `capabilities` (`post-compact-context`, `cleanup-policy`,
    `soft-delete-modes`, `pre-tool-guard`, plus newer optional capabilities
-   `rule-registry`, `custom-rules`, and `auto-close-capture`). Gate each
-   workflow below on the reported capability rather than version numbers alone.
-   Out of range or missing an expected capability → report the installed
-   version, range, and capabilities, then continue.
+   `rule-registry`, `custom-rules`, `auto-close-capture`, and `reconcile`).
+   Gate each workflow below on the reported capability rather than version
+   numbers alone. Out of range or missing an expected capability → report the
+   installed version, range, and capabilities, then continue.
 3. Check that hooks are running (`references/degraded-modes.md`, "Are hooks
    running?"). Report a problem once per session per cause.
 
@@ -63,7 +63,8 @@ distinct jobs:
 | See what is outstanding | `brot object list`, `brot object view <obj>` | `references/registration.md` |
 | Check cleanup policy, delete modes, or guard | `brot config view --show-origin -o json`, `brot config validate -o json` | `references/cleanup.md` |
 | Inspect or explain hook capture/close/guard rules *(requires `rule-registry` capability)* | `brot rule list`, `brot rule list --family close`, `brot rule view <code\|full-id>`, `brot rule explain "<cmd>"` *(otherwise use `brot config view --show-origin`)* | `brot rule --help` |
-| Audit out-of-band bypasses or unverified auto-closes *(requires `auto-close-capture` capability)* | `brot object list --bypassed`, `brot object list --unverified-close` | `references/cleanup.md` |
+| Audit out-of-band bypasses, unverified closes, or SLA age *(requires `auto-close-capture` / `reconcile`)* | `brot object list --bypassed`, `--unverified-close`, `--older-than <dur>`, `--past-sla` | `references/cleanup.md` |
+| Reconcile drifted open items and verify hook closes *(requires `reconcile` capability)* | `brot reconcile --dry-run`, `brot reconcile` (`--local-only`, `--network`, `--verify-only`, `--open-only`, `--all`) | `references/cleanup.md` |
 | Clean up | `brot object clean <obj> --dry-run` first, follow `[clean] policy`, then clean | `references/cleanup.md` |
 | Restore a soft-deleted object | `brot object restore <obj>` | `references/cleanup.md` |
 | Take over a dead session's objects | `brot object adopt <obj>` or `brot session adopt <session>` | `references/cleanup.md` |
