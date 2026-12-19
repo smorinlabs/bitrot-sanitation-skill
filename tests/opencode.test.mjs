@@ -1542,6 +1542,56 @@ test("NEW-M2/L2: multi-instance disposal isolates ownership, avoids duplicate sh
       ["delayed-root"],
       "Instance H must still own and cleanly shut down delayed-root",
     );
+
+    // Post-disposal queued subscription event (L2): if an event subscription
+    // delivers a `session.created` event AFTER `dispose()` (e.g., an already-buffered
+    // chunk that ignores AbortSignal), the disposed instance must break out without
+    // claiming ownership so a subsequent live instance can start the session normally.
+    let releaseBufferedEv;
+    const bufferedEvGate = new Promise((r) => {
+      releaseBufferedEv = r;
+    });
+    const ctxJ = {
+      hooks: {},
+      location: { directory: dirA },
+      event: {
+        subscribe: () =>
+          (async function* () {
+            await bufferedEvGate;
+            yield { type: "session.created", data: { sessionID: "post-dispose-root", directory: dirA } };
+          })(),
+      },
+      tool: { hook: (n, f) => (ctxJ.hooks["tool." + n] = f) },
+      session: { hook: (n, f) => (ctxJ.hooks["session." + n] = f) },
+    };
+    const disposeJ = await p.setup(ctxJ);
+    calls.length = 0;
+    await disposeJ();
+    releaseBufferedEv();
+    await tick();
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-created").length,
+      0,
+      "disposed instance J must ignore late buffered session.created events",
+    );
+
+    const ctxK = fakeCtx(
+      [{ type: "session.created", data: { sessionID: "post-dispose-root", directory: dirA } }],
+      { directory: dirA },
+    );
+    const disposeK = await p.setup(ctxK);
+    await tick();
+    assert.equal(
+      calls.filter(
+        (c) =>
+          c.argv[3] === "session-created" &&
+          (c.payload.sessionID === "post-dispose-root" ||
+            c.payload.data?.sessionID === "post-dispose-root"),
+      ).length,
+      1,
+      "live instance K must start post-dispose-root without being blocked by disposed instance J",
+    );
+    await disposeK();
   } finally {
     globalThis.Bun.spawn = savedSpawn;
     fsMod.rmSync(tmp, { recursive: true, force: true });
