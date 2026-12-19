@@ -1315,7 +1315,29 @@ test("NEW-M2/L2: multi-instance disposal isolates ownership, avoids duplicate sh
       `disposeB must only shut down sB, got ${JSON.stringify(bShutdowns)}`,
     );
 
-    // Disposing Instance A must shut down ONLY sA (exactly once; never re-sending sB).
+    // NEW-M2: With Instance A owning the sole live root `sA` in `dirB`, an
+    // independent Instance B2 receiving `session.created` (`sB2`) in `dirB`
+    // must NOT infer `clearedFrom: "sA"` or evict Instance A's root.
+    calls.length = 0;
+    const ctxB2 = fakeCtx(
+      [{ type: "session.created", data: { sessionID: "sB2", directory: dirB } }],
+      { directory: dirB },
+    );
+    const disposeB2 = await p.setup(ctxB2);
+    await tick();
+    const sB2Start = calls.find(
+      (c) =>
+        c.argv[3] === "session-created" &&
+        (c.payload.sessionID === "sB2" || c.payload.data?.sessionID === "sB2"),
+    );
+    assert.ok(sB2Start, `expected session-created for sB2, got ${JSON.stringify(calls)}`);
+    assert.equal(
+      sB2Start.payload.clearedFrom,
+      undefined,
+      `independent instance B2 must not infer clearedFrom Instance A's sA: ${JSON.stringify(sB2Start.payload)}`,
+    );
+
+    // Disposing Instance A must still shut down ONLY sA (proving B2 did not evict sA).
     calls.length = 0;
     await disposeA();
     const aShutdowns = calls.filter((c) => c.argv[3] === "location-shutdown");
@@ -1324,6 +1346,7 @@ test("NEW-M2/L2: multi-instance disposal isolates ownership, avoids duplicate sh
       ["sA"],
       `disposeA must only shut down sA, got ${JSON.stringify(aShutdowns)}`,
     );
+    await disposeB2();
 
     // L2: An in-flight async post-compact resolving AFTER dispose() must NOT re-queue pendingContext.
     let releaseSlow;
@@ -1363,6 +1386,59 @@ test("NEW-M2/L2: multi-instance disposal isolates ownership, avoids duplicate sh
       lateCtx.system.length,
       0,
       "in-flight async reply after dispose() must not re-populate pendingContext",
+    );
+
+    // L2: Disposing an instance mid-`resolveForkInfo` must release its `startedRoots`
+    // reservation so a subsequent instance can start that session, and the late
+    // settling fork promise must not wipe out the new instance's live reservation.
+    let releaseFork;
+    const forkGate = new Promise((r) => {
+      releaseFork = r;
+    });
+    const ctxD = fakeCtx([], {
+      directory: dirA,
+      sessionGet: async () => {
+        await forkGate;
+        return { parentID: "orig-parent", directory: dirA };
+      },
+    });
+    const disposeD = await p.setup(ctxD);
+    calls.length = 0;
+    const forkPromise = ctxD.hooks["session.fork"]({ sessionID: "fork-mid", directory: dirA });
+    await disposeD();
+
+    const ctxE = fakeCtx([], { directory: dirA });
+    const disposeE = await p.setup(ctxE);
+    await ctxE.hooks["tool.execute.after"]({
+      sessionID: "fork-mid",
+      tool: "shell",
+      directory: dirA,
+      input: { command: "echo after-dispose" },
+    });
+    assert.ok(
+      calls.some(
+        (c) =>
+          c.argv[3] === "session-created" &&
+          (c.payload.sessionID === "fork-mid" || c.payload.data?.sessionID === "fork-mid"),
+      ),
+      "subsequent instance E must be able to start fork-mid after disposeD released pendingForks",
+    );
+
+    // Let Instance D's stale resolveForkInfo settle AFTER Instance E started fork-mid;
+    // it must emit no session-forked and must not corrupt Instance E's ownership.
+    releaseFork();
+    await forkPromise;
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-forked" && c.payload.sessionID === "fork-mid").length,
+      0,
+      "disposed instance D must not emit session-forked after late resolveForkInfo",
+    );
+    calls.length = 0;
+    await disposeE();
+    assert.deepEqual(
+      calls.filter((c) => c.argv[3] === "location-shutdown").map((c) => c.payload.sessionID),
+      ["fork-mid"],
+      "Instance E must still cleanly own and shut down fork-mid",
     );
   } finally {
     globalThis.Bun.spawn = savedSpawn;

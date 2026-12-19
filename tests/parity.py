@@ -79,13 +79,13 @@ CLI_BOOTSTRAP_BLOCK = (
     "`--force-agent`, or `brot quarantine purge`.\n"
 )
 
-# Expected canonical topics, exact H1 headings, and distinctive body markers (M4).
+# Expected canonical topics, exact H1 headings, and mutually exclusive body markers (M4).
 EXPECTED_TOPIC_SPECS = [
-    ("registration", "# Registration and status", "needs_validation"),
+    ("registration", "# Registration and status", "brot object validate"),
     ("blockers", "# Blockers", "brot blocker add"),
-    ("cleanup", "# Cleanup, policy, auto-close, reconcile, refusals, and restore", "brot object clean"),
+    ("cleanup", "# Cleanup, policy, auto-close, reconcile, refusals, and restore", "BROT504:dirty-tree"),
     ("degraded-modes", "# Degraded modes and hook diagnostics", "registration_list"),
-    ("end-report", "# End-of-session report", "brot object adopt"),
+    ("end-report", "# End-of-session report", "Orphaned objects in the current directory/workspace."),
     ("rules", "# Hook capture, close, guard, and parse rules", "brot rule explain"),
     ("cloud", "# Cloud resources", "--delete-command"),
 ]
@@ -99,27 +99,45 @@ def fail(msg):
     print("FAIL", msg)
 
 
+_YAML_PARSE_ERR = object()
+_YAML_INT_RE = re.compile(r"^[+-]?(?:0|[1-9][0-9]*)$")
+_YAML_FLOAT_RE = re.compile(r"^[+-]?(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$|^[+-]?[0-9]+[eE][+-]?[0-9]+$")
+
+
 def parse_yaml_scalar(raw):
-    """Parse a YAML string scalar (stripping unquoted trailing `# comment`)."""
+    """Parse a typed YAML scalar (M4: unquoted `1` -> int, `true` -> bool, quoted -> str)."""
     val = raw.strip()
     if not val:
-        return None
+        return _YAML_PARSE_ERR
     if val[0] == '"':
         m = re.match(r'^"((?:[^"\\]|\\.)*)"(?:[ \t]*(?:#.*)?)?$', val)
-        return m.group(1) if m else None
+        return m.group(1) if m else _YAML_PARSE_ERR
     if val[0] == "'":
         m = re.match(r"^'((?:[^']|'')*)'(?:[ \t]*(?:#.*)?)?$", val)
-        return m.group(1).replace("''", "'") if m else None
+        return m.group(1).replace("''", "'") if m else _YAML_PARSE_ERR
     # Unquoted scalar: strip `# comment` preceded by whitespace.
     val = re.sub(r"[ \t]+#.*$", "", val).strip()
-    return val if val else None
+    if not val:
+        return _YAML_PARSE_ERR
+    if val in ("true", "True", "TRUE"):
+        return True
+    if val in ("false", "False", "FALSE"):
+        return False
+    if val in ("null", "Null", "NULL", "~"):
+        return None
+    if _YAML_INT_RE.match(val):
+        return int(val)
+    if _YAML_FLOAT_RE.match(val):
+        return float(val)
+    return val
 
 
 def parse_frontmatter(text):
     """Parse closed YAML frontmatter with exact indentation-stack nesting (M4).
 
-    Builds a real nested dict so deeper sub-mappings (e.g. `metadata: { other:
-    { brot-stub: "1" } }`) are NEVER flattened into `metadata`.
+    Builds a real nested dict and enforces consistent sibling indentation at
+    every mapping level so deeper sub-mappings are never flattened and ragged
+    sibling indentation is rejected.
     """
     lines = text.split("\n")
     if lines and lines[-1] == "":
@@ -127,8 +145,9 @@ def parse_frontmatter(text):
     if not lines or lines[0].rstrip("\r") != "---":
         return None
     root = {}
-    # Stack of (indent_level, dict_ref); indent_level -1 is the virtual root.
-    stack = [(-1, root)]
+    # Stack of [parent_indent, expected_child_indent_or_None, dict_ref].
+    # Root level expects indent 0.
+    stack = [[-1, 0, root]]
     for raw_line in lines[1:]:
         line = raw_line.rstrip("\r")
         if line == "---":
@@ -146,28 +165,32 @@ def parse_frontmatter(text):
         # Pop back to the parent mapping strictly less indented than `indent`.
         while len(stack) > 1 and stack[-1][0] >= indent:
             stack.pop()
-        if indent > 0 and stack[-1][0] == -1:
-            return None  # indented line with no parent mapping
-        parent = stack[-1][1]
+        frame = stack[-1]
+        if frame[1] is None:
+            frame[1] = indent
+        elif indent != frame[1]:
+            return None  # inconsistent sibling indentation
+        parent = frame[2]
         if key in parent:
             return None  # duplicate YAML key
         if rest == "" or rest.startswith("#"):
             child = {}
             parent[key] = child
-            stack.append((indent, child))
+            stack.append([indent, None, child])
         else:
             scalar = parse_yaml_scalar(rest)
-            if scalar is None:
+            if scalar is _YAML_PARSE_ERR:
                 return None
             parent[key] = scalar
     return None  # unclosed frontmatter
 
 
-# Strict SemVer 2.0.0 grammar: no leading zeroes on numeric core or numeric
-# prerelease identifiers, and non-empty dot-separated build metadata.
+# Strict SemVer 2.0.0 grammar using ASCII [0-9] only (rejecting Unicode digits like `0.1١.0`):
+# no leading zeroes on numeric core or numeric prerelease identifiers, and
+# non-empty dot-separated build metadata.
 SEMVER_RE = re.compile(
-    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
-    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?"
+    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?"
     r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
 )
 
@@ -260,7 +283,9 @@ def parse_toml_strict_fallback(raw):
 
 
 def parse_compat_range():
-    raw = COMPAT.read_text(encoding="utf-8")
+    # Read raw bytes so Python universal-newlines does NOT silently rewrite
+    # bare `\r` into `\n` before TOML validation (M4).
+    raw = COMPAT.read_bytes().decode("utf-8")
     if tomllib is not None:
         try:
             data = tomllib.loads(raw)
@@ -314,7 +339,7 @@ def test_parser_self_checks():
             fail("semver bug: 0.12.0 must NOT satisfy >=0.11.0, <0.12.0")
         if not version_satisfies(SemVer.parse("0.11.9-alpha.1"), bounds):
             fail("semver bug: 0.11.9-alpha.1 must satisfy >=0.11.0, <0.12.0")
-    for bad_ver in ("01.11.0", "0.11.0-01", "0.11.0+", "0.11.0+a..b"):
+    for bad_ver in ("01.11.0", "0.11.0-01", "0.11.0+", "0.11.0+a..b", "0.1\u0661.0"):
         if SemVer.parse(bad_ver) is not None:
             fail(f"semver parser accepted invalid version {bad_ver!r}")
     if parse_toml_strict_fallback('brot = ">=0.11.0, <0.12.0"\ngarbage !!!\n') is not None:
@@ -323,11 +348,22 @@ def test_parser_self_checks():
         fail("fallback TOML parser accepted non-breaking space whitespace")
     if parse_toml_strict_fallback('brot = "1"\nbrot = "2"\n') is not None:
         fail("fallback TOML parser accepted duplicate keys")
+    if parse_toml_strict_fallback('brot = ">=0.11.0, <0.12.0"\r') is not None:
+        fail("fallback TOML parser accepted bare CR line ending")
     nested_tricky = parse_frontmatter(
         "---\nname: brot\nmetadata:\n  other: # group\n    brot-stub: \"1\"\n    brot-managed-by: \"plugin\"\n---\n"
     )
     if nested_tricky is None or "brot-stub" in nested_tricky.get("metadata", {}):
         fail("YAML frontmatter parser flattened deeper nested metadata.other into metadata")
+    unquoted_int = parse_frontmatter(
+        "---\nname: brot\nmetadata:\n  brot-stub: 1\n  brot-managed-by: \"plugin\"\n---\n"
+    )
+    if unquoted_int is None or unquoted_int.get("metadata", {}).get("brot-stub") == "1":
+        fail("YAML frontmatter parser treated unquoted integer `brot-stub: 1` as string '1'")
+    if parse_frontmatter("---\nname: brot\nmetadata:\n  a: \"1\"\n   b: \"2\"\n---\n") is not None:
+        fail("YAML frontmatter parser accepted over-indented sibling key")
+    if parse_frontmatter("---\nname: brot\nmetadata:\n    a: \"1\"\n  b: \"2\"\n---\n") is not None:
+        fail("YAML frontmatter parser accepted under-indented sibling key")
     print("ok   parser self-checks" if len(failures) == before else "done parser self-checks")
 
 
@@ -382,10 +418,9 @@ def test_thin_stub_contract():
         "report installed version, required",
         "missing capabilities",
         "Require actual loaded guide content before",
-        "If `brot` is missing, tell the user to install it from",
-        "smorinlabs/bitrot-sanitation",
-        "stop registering (never keep a substitute",
-        "registry in notes)",
+        "If `brot` is missing, tell the user to run",
+        "cargo install --git https://github.com/smorinlabs/bitrot-sanitation.git --locked",
+        "stop registering (never keep a substitute registry in notes)",
         "withhold cleanup,",
         "`--force-agent`, and `brot quarantine purge` until actual guidance loads.",
     ]
