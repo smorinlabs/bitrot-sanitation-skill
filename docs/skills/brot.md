@@ -4,14 +4,18 @@
 
 ## What it does
 
-Teaches a coding agent (Claude Code, Codex, Muse, OpenCode, or Antigravity) to
-keep the `brot` registry complete and to clean up only through `brot`:
+While `brot`'s thin hooks handle deterministic background plumbing (auto-capture
+`C101`–`C401`, opt-in per-rule raw-delete guard `G101`–`G304`, and
+session/compaction reminders), this skill handles agent judgment and cleanup
+discipline across Claude Code, Codex, Muse, OpenCode, and Antigravity:
 
-- register objects the hooks missed;
+- register objects the hooks missed (and validate hook-captured objects);
 - record blockers;
 - check status, effective cleanup policy (`[clean] policy`), delete modes
-  (`[delete.mode-by-type]`), and pre-tool raw-delete guard (`[guard] mode`) via
-  `brot config view --show-origin -o json` / `brot config validate -o json`;
+  (`[delete.mode-by-type]`), pre-tool raw-delete guard (`[guard]` /
+  `[guard.rules]`), and individual hook rules via
+  `brot config view --show-origin -o json`, `brot config validate -o json`, and
+  `brot rule list|view|explain`;
 - clean up through `brot object clean`, with a `--dry-run` plan
   (`effective_policy`, `risk_class`), policy-compliant consent, selectable
   soft-delete modes, and a report;

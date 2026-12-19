@@ -10,24 +10,27 @@
 
 ## Why This Layer?
 
-[`brot`](https://github.com/smorinlabs/bitrot-sanitation) provides the per-machine SQLite cleanup registry, blockers, and safe-delete CLI—but a CLI on your `PATH` doesn't stop a coding agent from forgetting a worktree after `/compact`, skipping scratch files and cloud resources, or running raw `rm -rf`, `git worktree remove`, and `git branch -D`.
+[`brot`](https://github.com/smorinlabs/bitrot-sanitation) provides the per-machine SQLite cleanup registry, blockers, and safe-delete CLI—but a CLI on your `PATH` doesn't stop a coding agent from forgetting a worktree after `/compact`, skipping scratch files and cloud resources, or running raw `rm -rf`, `git worktree remove`, `git push --delete`, and `git branch -D`.
 
-This repository is the **agent-facing layer** for `brot`. It connects Claude Code, Codex, Muse, OpenCode, and Antigravity to `brot` through two complementary pieces:
+This repository is the **agent-facing layer** for `brot`. It connects Claude Code, Codex, Muse, OpenCode, and Antigravity to `brot` through two complementary pieces with distinct jobs:
 
-- **Hooks** (`brot hook <harness> <event>`, plus the OpenCode V2 event-mapping module) capture supported creations automatically, maintain session/subagent lineage, inject reminders, and wire in the optional `[guard]` raw-delete check.
-- **The `brot` Agent Skill** ([`plugins/brot/skills/brot/SKILL.md`](plugins/brot/skills/brot/SKILL.md)) gives agents the judgment and discipline hooks cannot provide: registering what hooks miss, managing blockers, obeying your cleanup policy and safety boundaries, adopting orphans, and writing end-of-session reports.
+- **Hooks** (`brot hook <harness> <event>`, plus the OpenCode V2 event-mapping module) are the **deterministic, zero-token safety net**. They run automatically in the background to capture supported creations, maintain session/subagent lineage and post-compaction reminders, and run the optional linter-configurable pre-tool raw-delete guard.
+- **The `brot` Agent Skill** ([`plugins/brot/skills/brot/SKILL.md`](plugins/brot/skills/brot/SKILL.md)) is the **judgment and workflow layer**. It teaches the agent how to fill every blind spot hooks cannot see, validate hook registrations, manage blockers, follow your cleanup policy and safety boundaries, restore soft-deleted items, adopt orphans safely, and write end-of-session reports.
 
 ---
 
 ## Hooks vs. Skill
 
-**Hooks automate the plumbing. The skill governs judgment.** Install both together, or either one on its own:
+**Hooks automate deterministic plumbing. The skill governs judgment and cleanup.** Install both together, or either one on its own.
+
+- **Purpose of the hooks:** Catch the high-frequency, mechanically recognizable events without spending prompt tokens or relying on the model to remember—auto-capturing worktrees/branches/PRs/out-of-repo files (`C101`–`C401`), optionally intercepting raw deletes before execution (`G101`–`G304`, individually configurable or globally disabled via `[guard] enabled = false`), and keeping session/compaction context alive. Hooks never delete anything, always fail open, and intentionally skip dynamic variables, custom scripts, cloud lifecycles, and harness-unobservable events.
+- **Purpose of the skill:** Handle everything that requires context, intent, or human judgment—explicitly registering what hooks miss or cannot observe, validating `needs_validation` records, attaching checked/agent blockers, honoring `[clean] policy` and `--dry-run` refusals, never bypassing hard stops or deny lists, reporting exact `brot object restore` commands, and falling back cleanly to explicit CLI tracking when hooks are turned off.
 
 | Responsibility | Hooks | `brot` Skill |
 |---|---|---|
-| **Worktrees, branches, PRs, new files** | Best-effort automatic capture from supported shell/file tool calls *(excludes harness/scratch paths; Antigravity omits PR stdout)* | Validates hook registrations before cleanup; explicitly registers everything hooks miss |
-| **Scratch dirs, cloud resources, unhooked edits** | Not observable by shell/file hooks | Registers explicitly with notes, blockers, and print-only cloud delete commands |
-| **Preventing raw deletes** | Opt-in `[guard]` pre-tool check (`off` by default; `warn`/`block` on recognized raw-delete shell commands; fail-open) | Enforces the iron law (*never raw-delete tracked objects; register unregistered items first*) even when `[guard]` is off |
+| **Worktrees, branches, PRs, new files** | Best-effort automatic capture from supported shell/file tool calls (`C101`–`C401`, normalized by `P101`–`P104`; excludes harness/scratch paths; Antigravity omits PR stdout) | Validates hook registrations (`needs_validation`) before cleanup; explicitly registers everything hooks miss |
+| **Scratch dirs, cloud resources, dynamic scripts, unhooked edits** | Not observable (or passive `C401` cloud hint only) | Registers explicitly with notes, blockers, and print-only cloud delete commands |
+| **Preventing raw deletes** | Opt-in `[guard]` pre-tool check (`off` by default; `warn`/`block` per rule across `G101`–`G304`; turn off all guards with `[guard] enabled = false`; fail-open) | Enforces the iron law (*never raw-delete tracked objects; register unregistered items first*) even when `[guard]` is off |
 | **Cleanup consent & risk handling** | None (hooks never delete anything) | Inspects effective `[clean] policy` and `brot object clean <id> --dry-run` before cleanup; honors confirmation rules, hard stops, `ignored, deleted` warnings, and `--force-agent` limits |
 | **Reminders & session lineage** | Records session/subagent links; injects cleared/open agent blockers on `session-start` and bounded objects + blockers on `post-compact` *(except Antigravity)* | Manages checked & agent blockers, adopts dead-session orphans explicitly, hands off `brot session link`, and writes the end-of-session report |
 | **Missing `brot` / inactive hooks** | Fail open without blocking tool calls *(Claude Code/Codex exit `0`; Antigravity prints `{}`; OpenCode catches spawn errors; Muse fails non-blockingly)* | If `brot` is missing: gives install instructions and **stops registering**. If `brot` works but hooks aren't firing: diagnoses via `brot doctor`, reports once per session, and continues registering manually |
@@ -38,9 +41,11 @@ This repository is the **agent-facing layer** for `brot`. It connects Claude Cod
 
 ### What happens automatically (with hooks)
 
-- **Best-effort capture:** `git worktree add`, `git checkout -b` / `git switch -c` / `git branch`, `gh pr create` (except Antigravity), and new files outside a git repo (Claude Code `Write`, Antigravity `write_file`/`write_to_file`, subject to exclusions) register automatically as `needs_validation`.
+Every deterministic hook rule lives in `brot`'s central rule registry (`26` built-in rules) with both a Ruff-style fixed code (`C101`–`C401` capture, `G101`–`G304` guard, `P101`–`P104` parse) and a descriptive name. Run `brot rule list`, `brot rule view G104`, or `brot rule explain "<cmd>"` anytime to inspect exact matching criteria and effective states.
+
+- **Best-effort auto-capture (`C101`–`C401`, `[recognize.rules]`):** Default-on capture records `git worktree add` (`C101`/`C102`), `git branch` / `git checkout -b` / `git switch -c` (`C103`–`C105`), `gh pr create` (`C201`, except Antigravity), and new files outside a git repo (`C301`, Claude Code `Write` and Antigravity `write_file`/`write_to_file`, subject to exclusions) as `needs_validation`. Opt-in rules also cover `git push` remote branches (`C106`), out-of-repo `git clone` (`C107`), and shell file redirects (`C302`), while `[recognize.parse]` (`P101`–`P104`) normalizes absolute binary paths, `sh -c`/`bash -lc` wrappers, trailing `hint:` lines, and multiline `set -e` `cd` chains. Disable all auto-capture with `[recognize] enabled = false`.
 - **Reminders across sessions & compaction:** `session-start` reminds the agent of newly cleared blockers and still-open agent blockers (when any exist); `post-compact` (Claude Code, Codex, Muse, OpenCode) re-injects a bounded summary of tracked objects, newly cleared blockers, and all open blockers from stored rows.
-- **Opt-in raw-delete guard:** When `[guard] mode` is `warn` or `block` (default `off`) with a valid config and initialized database, `pre-tool` flags or blocks recognized raw deletes (`rm`, `rmdir`, `unlink`, `git worktree remove`, `git branch -d/-D`, `gh pr close`) targeting tracked objects or deny-listed paths. *(On OpenCode, `deny` blocks immediately while `warn` queues a warning for the next context callback.)*
+- **Opt-in raw-delete guard (`G101`–`G304`, `[guard.rules]`):** When `[guard] mode` is `warn` or `block` (default `off`) with a valid config and initialized database, `pre-tool` warns or blocks recognized raw deletes (`rm`/`rmdir`/`unlink` `G301`, `trash`/`mv … ~/.Trash` `G302`, `find … -delete` `G303`, `git worktree remove` `G101`, `git worktree prune` `G102`, `git branch -d/-D` `G103`, `git push --delete` `G104`, `gh pr close` `G201`, opt-in `gh pr merge --delete-branch` `G202`, `gh api -X DELETE` `G203`, and `[deny]` paths `G304`). Configure any rule individually by code or name (`block` / `warn` / `ignore`), or turn off **all** guards in one line with `[guard] enabled = false`. *(On OpenCode, `deny` blocks immediately while `warn` queues a warning for the next context callback.)*
 
 ### What you ask your agent (with the `brot` skill)
 
@@ -81,7 +86,7 @@ The [`brot` skill](plugins/brot/skills/brot/SKILL.md) turns `brot` into a repeat
 - **Honest undo reporting:** Reports each cleaned object's actual mode, accepted soft risks, `preserved_branch` (for PRs), and exact undo/restore command returned by `brot`—never describing irreversible cloud deletes or ignored files as restorable.
 - **Progressive disclosure & clean triggers:** Compact `SKILL.md` triggers on tracking/cleanup work (explicitly carved against `session-loose-ends`); detailed procedures live in [`references/`](plugins/brot/skills/brot/references/) and load on demand.
 
-For CLI flags, full `brot_config.toml` configuration (`[clean] policy`, `[delete.mode-by-type]`, `[guard] mode`), and safe-delete internals, see [`smorinlabs/bitrot-sanitation`](https://github.com/smorinlabs/bitrot-sanitation#configuration).
+For CLI flags, full `brot_config.toml` configuration (`[clean] policy`, `[delete.mode-by-type]`, `[guard]` / `[guard.rules]`, `[recognize]` / `[recognize.rules]` / `[recognize.parse]`), and `brot rule list|view|explain`, see [`smorinlabs/bitrot-sanitation`](https://github.com/smorinlabs/bitrot-sanitation#configuration).
 
 ---
 

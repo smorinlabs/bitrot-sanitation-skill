@@ -6,13 +6,22 @@ description: "Track what this session creates (worktrees, branches, PRs, files, 
 # brot
 
 `brot` is a per-machine registry of the objects coding agents create, with a
-cleanup command that checks before it deletes. Thin hooks
-(`brot hook <harness> <event>` across Claude Code, Codex, Muse, OpenCode, and
-Antigravity) register most objects automatically, re-inject tracked objects and
-blockers after compaction, and run the optional pre-tool raw-delete guard when
-`[guard] mode` is enabled. This skill covers what the hooks cannot do: blockers,
-policy-compliant cleanup, restore, the end report, and recovery when hooks are
-not running.
+cleanup command that checks before it deletes. Hooks and this skill have
+distinct jobs:
+
+- **What hooks do (deterministic background plumbing):** Thin harness callbacks
+  (`brot hook <harness> <event>` across Claude Code, Codex, Muse, OpenCode, and
+  Antigravity) auto-capture supported creations as `needs_validation`
+  (`C101`–`C401`), optionally warn or block raw deletes targeting tracked or
+  denied items (`G101`–`G304`, configurable per rule or disabled globally with
+  `[guard] enabled = false`), and keep session/subagent lineage and
+  post-compaction reminders alive. Hooks never delete anything and skip dynamic,
+  cloud, or harness-unobservable artifacts.
+- **What this skill does (judgment and safe cleanup):** Registers what hooks
+  miss, validates hook-captured objects, manages blockers and `[clean] policy`,
+  runs `--dry-run` checks and reversible clean/restore, adopts orphans safely,
+  writes the end-of-session report, and carries on explicitly when hooks are off
+  or degraded.
 
 > **NEVER DELETE A TRACKED OBJECT EXCEPT THROUGH `brot object clean`.** No raw
 > `rm`, `git worktree remove`, `git branch -D`, `gh pr close` or cloud delete
@@ -30,9 +39,9 @@ not running.
    stop registering. Do not keep a registry in notes or files.
 2. Compare `version` with the range in `../../compat.toml` and note reported
    `capabilities` (`post-compact-context`, `cleanup-policy`,
-   `soft-delete-modes`, `pre-tool-guard`). Out of range or missing expected
-   capabilities → report the installed version, range, and capabilities, then
-   continue.
+   `soft-delete-modes`, `pre-tool-guard`, `rule-registry`). Out of range or
+   missing expected capabilities → report the installed version, range, and
+   capabilities, then continue.
 3. Check that hooks are running (`references/degraded-modes.md`, "Are hooks
    running?"). Report a problem once per session per cause.
 
@@ -44,6 +53,7 @@ not running.
 | Say what must happen before it can go | `brot blocker add <obj> --condition … --ref …` or `--text …` | `references/blockers.md` |
 | See what is outstanding | `brot object list`, `brot object view <obj>` | `references/registration.md` |
 | Check cleanup policy, delete modes, or guard | `brot config view --show-origin -o json`, `brot config validate -o json` | `references/cleanup.md` |
+| Inspect or explain hook capture/guard rules | `brot rule list`, `brot rule view <code\|name>`, `brot rule explain "<cmd>"` | `brot rule --help` |
 | Clean up | `brot object clean <obj> --dry-run` first, follow `[clean] policy`, then clean | `references/cleanup.md` |
 | Restore a soft-deleted object | `brot object restore <obj>` | `references/cleanup.md` |
 | Take over a dead session's objects | `brot object adopt <obj>` or `brot session adopt <session>` | `references/cleanup.md` |

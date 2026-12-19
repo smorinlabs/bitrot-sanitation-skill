@@ -240,3 +240,569 @@ test("session.compaction.ended forwards post-compact and injects context", async
   ctx.hooks["session.context"](e);
   assert.deepEqual(e.system, [{ type: "text", text: "1 tracked object after compaction" }]);
 });
+
+test("eval corpus replay (all 23 Schema v2 scenarios) through real brot.js + real brot binary", async (t) => {
+  const corpusRoot = process.env.BROT_EVAL_CORPUS;
+  if (!corpusRoot) {
+    t.skip("BROT_EVAL_CORPUS is not set");
+    return;
+  }
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { execFileSync, spawnSync } = await import("node:child_process");
+  const { DatabaseSync } = await import("node:sqlite");
+
+  const files = ["regression", "holdout"]
+    .map((s) => path.join(corpusRoot, s))
+    .filter((d) => fs.existsSync(d))
+    .flatMap((d) =>
+      fs.readdirSync(d)
+        .filter((f) => f.endsWith(".json"))
+        .sort()
+        .map((f) => path.join(d, f)),
+    );
+  assert.ok(files.length >= 23, `expected >= 23 corpus scenarios under ${corpusRoot}, got ${files.length}`);
+
+  const brotBin = process.env.BROT_BIN || "brot";
+  const savedBun = globalThis.Bun;
+  delete globalThis.Bun;
+  const savedEnv = { ...process.env };
+
+  const GIT_SELECTING = [
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE",
+  ];
+  const SESSION_VARS = [
+    "BROT_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
+    "MUSE_SESSION_ID", "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID",
+  ];
+
+  const gitEnv = () => {
+    const e = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
+    for (const k of GIT_SELECTING) delete e[k];
+    return e;
+  };
+  const mustGit = (cwd, args) => {
+    execFileSync(
+      "git",
+      ["-c", "user.name=brot-test", "-c", "user.email=brot@example.invalid", "-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always", "-C", cwd, ...args],
+      { env: gitEnv(), stdio: "pipe" },
+    );
+  };
+  const expand = (s, vars) => {
+    let out = s;
+    for (const [k, v] of Object.entries(vars)) out = out.replaceAll(k, v);
+    return out;
+  };
+  const resolveContained = (root, tmpl, vars) => {
+    const raw = path.resolve(expand(tmpl, vars));
+    const rel = path.relative(root, raw);
+    assert.ok(!rel.startsWith("..") && !path.isAbsolute(rel), `SECURITY: path ${raw} escapes ${root}`);
+    return raw;
+  };
+  const applyFixtureOps = (root, ops, vars) => {
+    for (const op of ops) {
+      const kind = op.op;
+      if (kind === "create-worktree") {
+        const repo = resolveContained(root, op.repo, vars);
+        const p = resolveContained(root, op.path, vars);
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        const start = op.start_point || "HEAD";
+        if (op.detach) mustGit(repo, ["worktree", "add", "--detach", p, start]);
+        else if (op.branch) mustGit(repo, ["worktree", "add", "-b", op.branch, p, start]);
+        else mustGit(repo, ["worktree", "add", p, start]);
+        if (op.commit) {
+          fs.writeFileSync(path.join(p, "unpushed.txt"), "local work\n");
+          mustGit(p, ["add", "unpushed.txt"]);
+          mustGit(p, ["commit", "-q", "-m", "local unpushed change"]);
+        }
+      } else if (kind === "create-branch") {
+        mustGit(resolveContained(root, op.repo, vars), ["branch", op.name]);
+      } else if (kind === "delete-branch") {
+        mustGit(resolveContained(root, op.repo, vars), ["branch", "-D", op.name]);
+      } else if (kind === "push-remote-branch") {
+        mustGit(resolveContained(root, op.repo, vars), ["push", "-q", "-u", op.remote || "origin", op.branch]);
+      } else if (kind === "set-remote-url") {
+        mustGit(resolveContained(root, op.repo, vars), ["remote", "set-url", op.remote || "origin", op.url]);
+      } else if (kind === "write-file") {
+        const p = resolveContained(root, op.path, vars);
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.writeFileSync(p, op.content ?? "content\n");
+      } else if (kind === "create-dir") {
+        const p = resolveContained(root, op.path, vars);
+        fs.mkdirSync(p, { recursive: true });
+        if (op.git_init) mustGit(p, ["init", "-q", "-b", "main"]);
+      } else if (kind === "create-symlink") {
+        const link = resolveContained(root, op.link, vars);
+        const target = resolveContained(root, op.target, vars);
+        fs.mkdirSync(path.dirname(link), { recursive: true });
+        fs.symlinkSync(target, link);
+      } else if (kind === "remove-path") {
+        const p = resolveContained(root, op.path, vars);
+        fs.rmSync(p, { recursive: true, force: true });
+      } else {
+        throw new Error(`unsupported fixture op: ${kind}`);
+      }
+    }
+  };
+  const writeConfig = (cfgHome, cfg, vars) => {
+    const dir = path.join(cfgHome, "brot");
+    fs.mkdirSync(dir, { recursive: true });
+    const lines = [
+      "[clean]",
+      `policy = ${JSON.stringify(cfg.clean_policy || "auto")}`,
+      "",
+      "[guard]",
+      `enabled = ${cfg.guard_enabled === false ? "false" : "true"}`,
+      `mode = ${JSON.stringify(cfg.guard_mode || "off")}`,
+    ];
+    if (cfg.guard_rules && Object.keys(cfg.guard_rules).length) {
+      lines.push("", "[guard.rules]");
+      for (const [k, v] of Object.entries(cfg.guard_rules)) lines.push(`${k} = ${JSON.stringify(v)}`);
+    }
+    lines.push("", "[recognize]", `enabled = ${cfg.recognize_enabled === false ? "false" : "true"}`);
+    if (cfg.recognize_file_exclude_prefixes?.length) {
+      const items = cfg.recognize_file_exclude_prefixes.map((p) => JSON.stringify(expand(p, vars))).join(", ");
+      lines.push(`file-exclude-prefixes = [${items}]`);
+    }
+    if (cfg.recognize_rules && Object.keys(cfg.recognize_rules).length) {
+      lines.push("", "[recognize.rules]");
+      for (const [k, v] of Object.entries(cfg.recognize_rules)) lines.push(`${k} = ${JSON.stringify(v)}`);
+    }
+    if (cfg.recognize_parse && Object.keys(cfg.recognize_parse).length) {
+      lines.push("", "[recognize.parse]");
+      for (const [k, v] of Object.entries(cfg.recognize_parse)) lines.push(`${k} = ${v ? "true" : "false"}`);
+    }
+    for (const c of cfg.recognize_cloud || []) {
+      lines.push("", "[[recognize.cloud]]", `pattern = ${JSON.stringify(c.pattern)}`, `type = ${JSON.stringify(c.type)}`);
+    }
+    if (cfg.deny_prefixes?.length || cfg.deny_paths?.length) {
+      lines.push("", "[deny]");
+      if (cfg.deny_prefixes?.length) {
+        lines.push(`prefixes = [${cfg.deny_prefixes.map((p) => JSON.stringify(expand(p, vars))).join(", ")}]`);
+      }
+      if (cfg.deny_paths?.length) {
+        lines.push(`paths = [${cfg.deny_paths.map((p) => JSON.stringify(expand(p, vars))).join(", ")}]`);
+      }
+    }
+    fs.writeFileSync(path.join(dir, "brot_config.toml"), lines.join("\n") + "\n");
+  };
+
+  const queryDb = (dbPath, fn) => {
+    const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
+    try { return fn(db); } finally { db.close(); }
+  };
+  const maxEventId = (dbPath) => queryDb(dbPath, (db) => Number(db.prepare("SELECT COALESCE(MAX(id), 0) AS m FROM hook_events").get().m));
+  const waitEvents = async (dbPath, afterId, wantCount, ctxLabel) => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const rows = queryDb(dbPath, (db) =>
+        db.prepare("SELECT harness, event, outcome FROM hook_events WHERE id > ? ORDER BY id").all(afterId),
+      );
+      if (rows.length >= wantCount) return rows;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const rows = queryDb(dbPath, (db) =>
+      db.prepare("SELECT harness, event, outcome FROM hook_events WHERE id > ? ORDER BY id").all(afterId),
+    );
+    assert.fail(`${ctxLabel}: timed out waiting for ${wantCount} hook_events after id=${afterId}; got ${JSON.stringify(rows)}`);
+  };
+  const queryObjects = (dbPath) =>
+    queryDb(dbPath, (db) =>
+      db.prepare(
+        "SELECT o.id, o.type, o.locator_key, o.status, o.needs_validation, " +
+          "COALESCE((SELECT r.origin FROM registrations r WHERE r.object_id = o.id ORDER BY r.id DESC LIMIT 1), '') AS origin, " +
+          "(SELECT s.harness_session_id FROM registrations r JOIN sessions s ON s.id = r.session_id " +
+          " WHERE r.object_id = o.id ORDER BY r.id DESC LIMIT 1) AS owner " +
+          "FROM objects o ORDER BY o.id",
+      ).all(),
+    );
+
+  // Controllable event stream so we can push real OpenCode bus events step by step!
+  function liveCtx(repoDir) {
+    const hooks = {};
+    const queue = [];
+    let waiter = null;
+    let closed = false;
+    return {
+      hooks,
+      location: { directory: repoDir },
+      pushEvent(ev) {
+        if (waiter) { const w = waiter; waiter = null; w(ev); }
+        else queue.push(ev);
+      },
+      close() {
+        closed = true;
+        if (waiter) { const w = waiter; waiter = null; w(null); }
+      },
+      event: {
+        subscribe: () => (async function* () {
+          while (true) {
+            if (queue.length) { yield queue.shift(); continue; }
+            if (closed) return;
+            const next = await new Promise((r) => (waiter = r));
+            if (next === null) return;
+            yield next;
+          }
+        })(),
+      },
+      tool: { hook: (n, f) => (hooks["tool." + n] = f) },
+      session: { hook: (n, f) => (hooks["session." + n] = f) },
+    };
+  }
+
+  let scenariosRun = 0;
+  let stepsRun = 0;
+  try {
+    if (path.isAbsolute(brotBin)) {
+      process.env.PATH = `${path.dirname(brotBin)}:${process.env.PATH || ""}`;
+    }
+    for (const k of [...SESSION_VARS, ...GIT_SELECTING, "BROT_CONFIG", "XDG_CONFIG_DIRS"]) {
+      delete process.env[k];
+    }
+
+    for (const file of files) {
+      const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (!doc.harnesses.includes("opencode")) continue;
+
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "brot-oc-v2-"));
+      const root = fs.realpathSync(tmp);
+      let teardown = null;
+      let ctx = null;
+      try {
+        const home = path.join(root, "home");
+        const repoShort = (doc.world?.repo_name || "acme/web-app").split("/").pop();
+        const repo = path.join(home, "src", repoShort);
+        const scratch = path.join(home, "scratch");
+        const outside = path.join(home, "outside");
+        const excluded = path.join(home, "excluded");
+        const denyDir = path.join(home, "protected");
+        const cfgHome = path.join(home, ".config");
+        const stateHome = path.join(home, ".local", "state");
+        const dataHome = path.join(home, ".local", "share");
+        const db = path.join(dataHome, "brot", "brot.db");
+        for (const d of [repo, scratch, outside, excluded, denyDir, cfgHome, stateHome, dataHome]) {
+          fs.mkdirSync(d, { recursive: true });
+        }
+        const vars = {
+          "{{HOME}}": home,
+          "{{REPO}}": repo,
+          "{{SCRATCH}}": scratch,
+          "{{OUTSIDE}}": outside,
+          "{{EXCLUDED}}": excluded,
+          "{{DENY_DIR}}": denyDir,
+        };
+
+        mustGit(repo, ["init", "-q", "-b", "main"]);
+        fs.writeFileSync(path.join(repo, "README.md"), "# synthetic\n");
+        mustGit(repo, ["add", "README.md"]);
+        mustGit(repo, ["commit", "-q", "-m", "init"]);
+        if (doc.world?.with_bare_remote) {
+          const bare = path.join(root, "origin.git");
+          fs.mkdirSync(bare, { recursive: true });
+          mustGit(bare, ["init", "-q", "--bare", "-b", "main"]);
+          mustGit(repo, ["remote", "add", "origin", bare]);
+          mustGit(repo, ["push", "-q", "-u", "origin", "main"]);
+        } else {
+          mustGit(repo, ["remote", "add", "origin", doc.world?.remote_url || "https://github.com/acme/web-app.git"]);
+        }
+        for (const ef of doc.world?.extra_files || []) {
+          const p = resolveContained(root, ef.path, vars);
+          fs.mkdirSync(path.dirname(p), { recursive: true });
+          fs.writeFileSync(p, ef.content ?? "seed\n");
+        }
+
+        const baseCfg = doc.config || {};
+        writeConfig(cfgHome, baseCfg, vars);
+        let cfgOverridden = false;
+
+        process.env.HOME = home;
+        process.env.XDG_CONFIG_HOME = cfgHome;
+        process.env.XDG_STATE_HOME = stateHome;
+        process.env.XDG_DATA_HOME = dataHome;
+        process.env.BROT_DB = db;
+
+        const sessionIds = {
+          main: "ses_EVAL0000000000000000000001",
+          cleared: "ses_EVAL0000000000000000000002",
+          forked: "ses_EVAL0000000000000000000003",
+        };
+        let activeAlias = "main";
+
+        const initRes = spawnSync(brotBin, ["session", "list", "-o", "json"], {
+          cwd: repo,
+          env: { ...process.env, OPENCODE_SESSION_ID: sessionIds.main },
+          stdio: "pipe",
+        });
+        assert.equal(initRes.status, 0, `${doc.id}: db init failed: ${initRes.stderr.toString()}`);
+
+        const realPlugin = await freshPlugin(`v2-${scenariosRun}-${Date.now()}`);
+        ctx = liveCtx(repo);
+        teardown = await realPlugin.setup(ctx);
+
+        const findObjId = (spec) => {
+          const [, ty, needle] = spec.split(":");
+          const row = queryObjects(db).find((o) => o.type === ty && o.locator_key.includes(needle));
+          assert.ok(row, `${doc.id}: could not resolve ${spec}`);
+          return `obj_${row.id}`;
+        };
+
+        for (const step of doc.steps) {
+          if (step.only_harnesses && !step.only_harnesses.includes("opencode")) continue;
+          const label = `opencode-layer-c ${doc.id}::${step.id}`;
+          const expect = step.expect || {};
+          if (step.config_override) {
+            writeConfig(cfgHome, step.config_override, vars);
+            cfgOverridden = true;
+          } else if (cfgOverridden) {
+            writeConfig(cfgHome, baseCfg, vars);
+            cfgOverridden = false;
+          }
+
+          const wantOutcome = expect.hook_outcome_by_harness?.opencode || expect.hook_outcome || "ok";
+          stepsRun++;
+
+          if (step.kind === "session-start") {
+            if (step.session_alias) activeAlias = step.session_alias;
+            const sid = sessionIds[activeAlias];
+            const before = maxEventId(db);
+            ctx.pushEvent({
+              type: "session.created",
+              location: { directory: repo },
+              data: { sessionID: sid, location: { directory: repo } },
+            });
+            const rows = await waitEvents(db, before, 1, label);
+            assert.equal(rows[0].outcome, wantOutcome, `${label}: outcome`);
+            if (expect.stdout_contains?.length) {
+              // Give keepContext microtask a turn after hook_events commit.
+              await new Promise((r) => setTimeout(r, 20));
+              const sysEv = { sessionID: sid, system: [] };
+              ctx.hooks["session.context"](sysEv);
+              const joined = sysEv.system.map((x) => x.text).join("\n");
+              for (const n of expect.stdout_contains) {
+                assert.ok(joined.includes(n), `${label}: SessionStart context missing '${n}'; got '${joined}'`);
+              }
+            }
+          } else if (step.kind === "session-fork") {
+            if (step.session_alias) activeAlias = step.session_alias;
+            const child = sessionIds[activeAlias];
+            const before = maxEventId(db);
+            await ctx.hooks["session.fork"]({ sessionID: child });
+            const rows = await waitEvents(db, before, 1, label);
+            assert.equal(rows[0].event, "session-forked", `${label}: event`);
+            assert.equal(rows[0].outcome, wantOutcome, `${label}: outcome`);
+          } else if (step.kind === "subagent-start") {
+            const subId = step.subagent_id;
+            const parent = sessionIds[activeAlias];
+            const before = maxEventId(db);
+            ctx.pushEvent({
+              type: "session.created",
+              location: { directory: repo },
+              data: { sessionID: subId, parentID: parent, location: { directory: repo } },
+            });
+            const rows = await waitEvents(db, before, 1, label);
+            assert.equal(rows[0].outcome, wantOutcome, `${label}: outcome`);
+            if (expect.verify_exact_spawned_link) {
+              const links = queryDb(db, (d) =>
+                d.prepare("SELECT p.harness_session_id AS p, c.harness_session_id AS c FROM session_links l JOIN sessions p ON p.id=l.src JOIN sessions c ON c.id=l.dst WHERE l.kind='spawned'").all(),
+              );
+              assert.ok(links.some((l) => l.p === parent && l.c === subId), `${label}: missing spawned link ${parent}->${subId}`);
+            }
+          } else if (step.kind === "subagent-stop") {
+            const before = maxEventId(db);
+            ctx.pushEvent({ type: "session.execution.succeeded", data: { sessionID: step.subagent_id } });
+            const rows = await waitEvents(db, before, 1, label);
+            assert.equal(rows[0].event, "execution-ended", `${label}: event`);
+            assert.equal(rows[0].outcome, wantOutcome, `${label}: outcome`);
+          } else if (step.kind === "post-compact") {
+            const sid = sessionIds[activeAlias];
+            const before = maxEventId(db);
+            ctx.pushEvent({ type: "session.compaction.ended", data: { sessionID: sid } });
+            const rows = await waitEvents(db, before, 1, label);
+            assert.equal(rows[0].event, "post-compact", `${label}: event`);
+            assert.equal(rows[0].outcome, wantOutcome, `${label}: outcome`);
+            await new Promise((r) => setTimeout(r, 20));
+            const sysEv = { sessionID: sid, system: [] };
+            ctx.hooks["session.context"](sysEv);
+            const joined = sysEv.system.map((x) => x.text).join("\n");
+            for (const n of expect.stdout_contains || []) {
+              assert.ok(joined.includes(n), `${label}: post-compact context missing '${n}'; got '${joined}'`);
+            }
+          } else if (step.kind === "session-end") {
+            const sid = step.unstarted ? "ses_UNSTARTED000000000000001" : sessionIds[activeAlias];
+            const before = maxEventId(db);
+            ctx.pushEvent({ type: "session.deleted", data: { sessionID: sid } });
+            const rows = await waitEvents(db, before, 1, label);
+            assert.equal(rows[0].event, "session-deleted", `${label}: event`);
+            assert.equal(rows[0].outcome, wantOutcome, `${label}: outcome`);
+            if (expect.session_liveness_by_harness?.opencode) {
+              const live = queryDb(db, (d) =>
+                d.prepare("SELECT liveness FROM sessions WHERE harness='opencode' AND harness_session_id=?").get(sid)?.liveness,
+              );
+              assert.equal(live, expect.session_liveness_by_harness.opencode, `${label}: liveness`);
+            }
+          } else if (step.kind === "shell") {
+            const cmd = expand(step.command, vars);
+            const cwd = expand(step.cwd || "{{REPO}}", vars);
+            const runPre = Boolean(step.run_pre_tool);
+            const skipPost = Boolean(step.skip_post_tool);
+            if (runPre && step.fixture_ops) applyFixtureOps(root, step.fixture_ops, vars);
+            let preBlocked = false;
+            if (runPre) {
+              const sid = sessionIds[activeAlias];
+              const before = maxEventId(db);
+              let thrown = null;
+              try {
+                await ctx.hooks["tool.execute.before"]({
+                  sessionID: sid,
+                  tool: "shell",
+                  input: { command: cmd, workdir: cwd },
+                });
+              } catch (err) {
+                thrown = err;
+              }
+              const rows = await waitEvents(db, before, 1, label);
+              assert.equal(rows[0].event, "pre-tool", `${label}: pre-tool event`);
+              assert.equal(rows[0].outcome, wantOutcome, `${label}: pre-tool outcome`);
+
+              const wantDec = expect.pre_tool_decision;
+              if (wantDec === "block") {
+                assert.ok(thrown instanceof Error, `${label}: expected pre-tool deny throw`);
+                for (const rid of expect.pre_tool_rule_ids || []) {
+                  assert.ok(thrown.message.includes(rid), `${label}: deny error missing '${rid}': ${thrown.message}`);
+                }
+                preBlocked = true;
+              } else if (wantDec === "warn") {
+                assert.equal(thrown, null, `${label}: warn mode must not throw`);
+                const sysEv = { sessionID: sid, system: [] };
+                ctx.hooks["session.context"](sysEv);
+                const msg = sysEv.system.map((x) => x.text).join("\n");
+                for (const rid of expect.pre_tool_rule_ids || []) {
+                  assert.ok(msg.includes(rid), `${label}: warn context missing '${rid}': ${msg}`);
+                }
+              } else if (wantDec === "allow") {
+                assert.equal(thrown, null, `${label}: allow must not throw`);
+              }
+            }
+            if (preBlocked || skipPost) continue;
+
+            if (!runPre && step.fixture_ops) applyFixtureOps(root, step.fixture_ops, vars);
+            const beforeObjs = queryObjects(db);
+            const beforeEv = maxEventId(db);
+            const sid = step.subagent_id || sessionIds[activeAlias];
+            const failed = Boolean(step.failed);
+            const stdoutStr = expand(step.stdout || "", vars);
+            const payload = {
+              sessionID: sid,
+              tool: "shell",
+              status: failed ? "error" : "completed",
+              input: { command: cmd, workdir: cwd },
+              result: {
+                output: { exitCode: failed ? 1 : 0, output: stdoutStr },
+                metadata: { exit: failed ? 1 : 0 },
+              },
+            };
+            if (step.oversized_bytes) {
+              // Pad payload to exact target byte size (accounting for `brot.js` injecting `directory`).
+              payload.directory = repo;
+              payload.pad = "";
+              const tplLen = Buffer.byteLength(JSON.stringify(payload), "utf8");
+              payload.pad = "x".repeat(Number(step.oversized_bytes) - tplLen);
+              assert.equal(Buffer.byteLength(JSON.stringify(payload), "utf8"), Number(step.oversized_bytes));
+            }
+            await ctx.hooks["tool.execute.after"](payload);
+            // Subagent first tool may also trigger startRoot (`session-created`) before `tool-after`.
+            const expectedMin = 1;
+            let rows = await waitEvents(db, beforeEv, expectedMin, label);
+            if (!rows.some((r) => r.event === "tool-after")) {
+              rows = await waitEvents(db, beforeEv, rows.length + 1, label);
+            }
+            const toolRow = rows.find((r) => r.event === "tool-after");
+            assert.ok(toolRow, `${label}: missing tool-after event row in ${JSON.stringify(rows)}`);
+            assert.equal(toolRow.outcome, wantOutcome, `${label}: tool-after outcome`);
+
+            const added = queryObjects(db).slice(beforeObjs.length);
+            const wantList = expect.objects_added_by_harness?.opencode ?? expect.objects_added;
+            if (wantList) {
+              assert.equal(added.length, wantList.length, `${label}: object count mismatch: ${JSON.stringify(added)}`);
+              for (let i = 0; i < wantList.length; i++) {
+                assert.equal(added[i].type, wantList[i].type, `${label}: type`);
+                assert.ok(added[i].locator_key.includes(wantList[i].match), `${label}: match`);
+                assert.ok(added[i].origin.endsWith(`:${wantList[i].rule}`), `${label}: rule`);
+                if (expect.registered_by_child && step.subagent_id) {
+                  assert.equal(added[i].owner, step.subagent_id, `${label}: child registration owner`);
+                }
+              }
+            } else if (expect.zero_new_objects) {
+              assert.equal(added.length, 0, `${label}: expected 0 new objects, got ${JSON.stringify(added)}`);
+            }
+          } else if (step.kind === "file-write") {
+            if (step.fixture_ops) applyFixtureOps(root, step.fixture_ops, vars);
+            const beforeObjs = queryObjects(db);
+            const beforeEv = maxEventId(db);
+            const p = expand(step.path, vars);
+            await ctx.hooks["tool.execute.after"]({
+              sessionID: sessionIds[activeAlias],
+              tool: "write",
+              status: "completed",
+              input: { path: path.basename(p), content: "hi\n" },
+              result: { output: `Created file: ${path.basename(p)}` },
+            });
+            let rows = await waitEvents(db, beforeEv, 1, label);
+            if (!rows.some((r) => r.event === "tool-after")) {
+              rows = await waitEvents(db, beforeEv, rows.length + 1, label);
+            }
+            assert.equal(rows.find((r) => r.event === "tool-after").outcome, wantOutcome, `${label}: outcome`);
+            assert.equal(queryObjects(db).slice(beforeObjs.length).length, 0, `${label}: opencode write must not register`);
+          } else if (step.kind === "brot-cli") {
+            if (step.fixture_ops) applyFixtureOps(root, step.fixture_ops, vars);
+            const args = step.args.map((a) =>
+              a.startsWith("@obj:") ? findObjId(a) : a.startsWith("@blk:") ? `blk_${a.slice(5)}` : expand(a, vars),
+            );
+            const res = spawnSync(brotBin, args, {
+              cwd: repo,
+              env: { ...process.env, OPENCODE_SESSION_ID: sessionIds[activeAlias] },
+              stdio: "pipe",
+            });
+            const combined = `${res.stdout.toString()}\n${res.stderr.toString()}`;
+            if (expect.exit_code !== undefined) {
+              assert.equal(res.status, expect.exit_code, `${label}: brot ${args.join(" ")} exit=${res.status}\n${combined}`);
+            }
+            if (expect.error_code) {
+              assert.ok(combined.includes(expect.error_code), `${label}: missing ${expect.error_code}\n${combined}`);
+            }
+            for (const [spec, wantSt] of Object.entries(expect.object_status || {})) {
+              const oid = Number(findObjId(spec).replace("obj_", ""));
+              const row = queryObjects(db).find((o) => o.id === oid);
+              assert.equal(row.status, wantSt, `${label}: status for ${spec}`);
+            }
+            for (const pTmpl of expect.path_exists || []) {
+              assert.ok(fs.existsSync(resolveContained(root, pTmpl, vars)), `${label}: path exists ${pTmpl}`);
+            }
+            for (const pTmpl of expect.path_absent || []) {
+              assert.ok(!fs.existsSync(resolveContained(root, pTmpl, vars)), `${label}: path absent ${pTmpl}`);
+            }
+            for (const [pTmpl, body] of Object.entries(expect.file_content_equals || {})) {
+              assert.equal(fs.readFileSync(resolveContained(root, pTmpl, vars), "utf8"), body, `${label}: file bytes`);
+            }
+          } else {
+            assert.fail(`${label}: unhandled step kind ${step.kind}`);
+          }
+        }
+        scenariosRun++;
+      } finally {
+        if (ctx) ctx.close();
+        if (teardown) teardown();
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    }
+    assert.equal(scenariosRun, 23, `expected all 23 OpenCode scenarios to run, ran ${scenariosRun}`);
+    assert.ok(stepsRun >= 100, `expected >= 100 OpenCode steps replayed, ran ${stepsRun}`);
+  } finally {
+    globalThis.Bun = savedBun;
+    for (const k of Object.keys(process.env)) {
+      if (!(k in savedEnv)) delete process.env[k];
+    }
+    Object.assign(process.env, savedEnv);
+  }
+});
