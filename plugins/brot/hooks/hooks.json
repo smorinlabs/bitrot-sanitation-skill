@@ -22,7 +22,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|ExitWorktree",
         "hooks": [
           {
             "type": "command",
@@ -33,7 +33,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|Write",
+        "matcher": "Bash|Write|EnterWorktree",
         "hooks": [
           {
             "type": "command",
@@ -44,7 +44,7 @@
     ],
     "PostToolUseFailure": [
       {
-        "matcher": "Bash|Write",
+        "matcher": "Bash|Write|EnterWorktree",
         "hooks": [
           {
             "type": "command",

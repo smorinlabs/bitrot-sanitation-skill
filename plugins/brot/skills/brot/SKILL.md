@@ -13,7 +13,7 @@ distinct jobs:
   (`brot hook <harness> <event>` across Claude Code, Codex, Muse, OpenCode, and
   Antigravity) auto-capture supported creations as `needs_validation`
   (`C101`–`C401`), optionally warn or block raw deletes targeting tracked or
-  denied items (`G101`–`G304`, configurable per rule or disabled globally with
+  denied items (`G101`–`G306`, configurable per rule or disabled globally with
   `[guard] enabled = false`), and keep session/subagent lineage and
   post-compaction reminders alive. Hooks never delete anything and skip dynamic,
   cloud, or harness-unobservable artifacts.

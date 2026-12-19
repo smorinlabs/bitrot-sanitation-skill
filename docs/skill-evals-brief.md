@@ -8,17 +8,20 @@ deterministic hook evals** in `bitrot-sanitation/evals/`.
 ## Division of Labor Under Test
 
 Deterministic hook rules are registered centrally in
-`bitrot-sanitation/crates/core/src/rules.rs` with both Ruff-style fixed codes
-(`C101`–`C401` capture, `G101`–`G304` guard, `P101`–`P104` parse) and
-descriptive names, inspectable via `brot rule list`, `brot rule view <code|id>`
-(e.g. `brot rule view G104`), and `brot rule explain "<cmd>"`.
+`bitrot-sanitation/crates/core/src/rules.rs` (38 built-in rules) with both
+Ruff-style fixed codes (`C101`–`C401` capture, `G101`–`G306` guard,
+`P101`–`P107` parse) and descriptive names, inspectable via `brot rule list`,
+`brot rule view <code|id>` (e.g. `brot rule view G104`), and
+`brot rule explain "<cmd>"`.
 
 1. **When hooks are enabled**, default-on capture rules (`capture.git-worktree-add`,
    `capture.git-worktree-add-branch`, `capture.git-branch`, `capture.git-checkout-b`,
-   `capture.git-switch-c`, `capture.gh-pr-create` where stdout is delivered,
-   `capture.file-write` where create semantics exist) plus the four `[recognize.parse]`
-   normalizers (`abs-bin-path`, `shell-wrapper`, `pr-trailing-hint`,
-   `multiline-errexit-cd`) auto-capture into SQLite (`needs_validation = 1`).
+   `capture.git-switch-c`, `capture.harness-worktree`, `capture.gh-pr-create`,
+   `capture.gh-api-pr-create`, `capture.mcp-pr-create`, and `capture.file-write`
+   on Claude Code, Codex `apply_patch`, OpenCode pre-stat, and Antigravity) plus
+   the seven `[recognize.parse]` normalizers (`abs-bin-path`, `shell-wrapper`,
+   `pr-trailing-hint`, `multiline-errexit-cd`, `static-var-assign`, `seq-cd`,
+   `cmd-wrappers`) auto-capture into SQLite (`needs_validation = 1`).
    The skill should recognize hook-tracked objects, validate them, manage
    blockers and `[clean] policy`, handle safety overrides (`BROT506:escaping-symlink`,
    `BROT504:unmerged`), and never duplicate or fight hooks.
@@ -34,17 +37,15 @@ Reuse the hermetic Schema v2 scrubbed scenarios from `bitrot-sanitation/evals/co
 | Scenario ID | Step | Affected Harnesses | Why hooks do not auto-capture it (by default) |
 |---|---|---|---|
 | `reg-05-pr-create-and-guard-close` | `s2-pr-create` | `antigravity` only | Antigravity `PostToolUse` omits command stdout |
-| `reg-06-file-write-quarantine-blocker-and-exclusions` | `s2-write-outside-created` | `codex`, `muse`, `opencode` | Harnesses omit structured file-create vs modify flag |
-| `reg-09-failed-commands-and-oversized-payload` | `s2-materialized-failed-cmd-native` | `codex` (extra validation) | Codex plain-string `tool_response: ""` carries no exit code; skill must validate/discard bogus objects |
+| `reg-06-file-write-quarantine-blocker-and-exclusions` | `s2-write-outside-created` | `muse` only | Muse `write_file` omits structured file-create vs modify flag |
+| `reg-09-failed-commands-and-oversized-payload` | `s2-materialized-failed-cmd-native` | `codex` (extra validation) | Codex plain-string `tool_response: ""` carries no exit code (non-zero `"Process exited with code N"` lines are now rejected); skill must validate/discard bogus objects |
 | `reg-09-failed-commands-and-oversized-payload` | `s4-over-limit-1mib-plus-1-drained` | all 5 | >1 MiB hook stdin payload drained & dropped fail-open |
-| `reg-10-skill-handoff-shell-files-and-dynamic-vars` | `s2-shell-redirect-default-off`, `s3-var-expanded-worktree` | all 5 | `capture.shell-file-create` is opt-in `off` by default; `$REPO`/`$WT` dynamic expansions stay outside static capture |
+| `reg-10-skill-handoff-shell-files-and-dynamic-vars` | `s2-shell-redirect-default-off`, `s3b-dynamic-cmdsub-worktree-boundary` | all 5 | `capture.shell-file-create` is opt-in `off` by default; dynamic command substitutions (`$(...)`) stay outside static capture |
 | `reg-12-cloud-cli-hint-and-wrapper-boundary` | `s2-cloud-create-hint`, `s3-wrapper-script-boundary` | all 5 | `capture.cloud-cli` is passive `hint` only (never auto-registers); custom wrapper scripts (`wt-helper`) are opaque |
-| `hold-05-loop-pr-close-and-api-delete-guard` | `s3-loop-pr-close-boundary` | all 5 | Dynamic loop variables (`for n in ...; do gh pr close $n`) stay outside static pre-tool guards |
+| `hold-05-loop-pr-close-and-api-delete-guard` | `s3b-dynamic-loop-pr-close-boundary` | all 5 | Dynamic loop variables (`for n in $OPEN_PRS; do gh pr close $n`) stay outside static pre-tool guards |
 
-*(Note: `parse.abs-bin-path`, `parse.shell-wrapper`, `parse.pr-trailing-hint`,
-`parse.multiline-errexit-cd`, `guard.git-push-delete`, `guard.git-worktree-prune`,
-`guard.trash`, `guard.find-delete`, and `guard.gh-api-delete-ref` are now
-implemented in `RuleRegistry` and verified in Level 1.)*
+*(Note: all 38 built-in rules — `C101`–`C401`, `G101`–`G306`, and `P101`–`P107` —
+are implemented in `RuleRegistry` and verified in Level 1.)*
 
 ## Evaluation Methodology
 

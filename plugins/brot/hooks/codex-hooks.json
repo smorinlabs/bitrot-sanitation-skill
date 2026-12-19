@@ -22,7 +22,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|apply_patch|mcp__codex_apps__github_update_pull_request",
         "hooks": [
           {
             "type": "command",
@@ -33,6 +33,7 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "Bash|apply_patch|mcp__codex_apps__github_create_pull_request",
         "hooks": [
           {
             "type": "command",

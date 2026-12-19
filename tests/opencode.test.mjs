@@ -30,14 +30,17 @@ globalThis.Bun = {
 };
 const plugin = (await import("../plugins/brot/opencode/brot.js")).default;
 
-function fakeCtx(events) {
+function fakeCtx(events, opts = {}) {
   const hooks = {};
   return {
     hooks,
-    location: { directory: "/w" },
+    location: { directory: opts.directory ?? "/w" },
     event: { subscribe: () => (async function* () { for (const e of events) yield e; })() },
     tool: { hook: (n, f) => (hooks["tool." + n] = f) },
-    session: { hook: (n, f) => (hooks["session." + n] = f) },
+    session: {
+      hook: (n, f) => (hooks["session." + n] = f),
+      ...(opts.sessionGet ? { get: opts.sessionGet } : {}),
+    },
   };
 }
 const tick = () => new Promise((r) => setTimeout(r, 10));
@@ -74,7 +77,7 @@ test("first tool of a root session starts it, adds directory, and injects contex
     "brot hook opencode tool-after",
     "brot hook opencode tool-after",
   ]);
-  assert.deepEqual(calls[0].payload, { data: { sessionID: "r1" } });
+  assert.deepEqual(calls[0].payload, { data: { sessionID: "r1" }, directory: "/w" });
   assert.equal(calls[1].payload.directory, "/w");
   const e = { sessionID: "r1", system: [] };
   ctx.hooks["session.context"](e);
@@ -92,7 +95,7 @@ test("pre-tool only for the shell tool; fork forwards the new session ID", async
   await tick();
   assert.deepEqual(names(), ["brot hook opencode pre-tool", "brot hook opencode session-forked"]);
   assert.equal(calls[0].payload.directory, "/w");
-  assert.deepEqual(calls[1].payload, { sessionID: "f1" });
+  assert.deepEqual(calls[1].payload, { sessionID: "f1", directory: "/w" });
   const e = { sessionID: "f1", system: [] };
   ctx.hooks["session.context"](e);
   assert.deepEqual(e.system, [{ type: "text", text: "2 blockers cleared" }]);
@@ -241,7 +244,75 @@ test("session.compaction.ended forwards post-compact and injects context", async
   assert.deepEqual(e.system, [{ type: "text", text: "1 tracked object after compaction" }]);
 });
 
-test("eval corpus replay (all 23 Schema v2 scenarios) through real brot.js + real brot binary", async (t) => {
+test("multi-repo server isolates clearedFrom per directory and forwards forkedFrom/shutdown/write-prestat", async () => {
+  const fsMod = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const p = await freshPlugin("pr2-hardening");
+  calls.length = 0;
+
+  // 1. Cross-repo clearedFrom isolation.
+  const ctxA = fakeCtx([{ type: "session.created", data: { sessionID: "repoA-1" } }], { directory: "/repo-a" });
+  const disposeA = await p.setup(ctxA);
+  await tick();
+  const ctxB = fakeCtx([{ type: "session.created", data: { sessionID: "repoB-1" } }], { directory: "/repo-b" });
+  await p.setup(ctxB);
+  await tick();
+  const createdB = calls.filter((c) => c.argv[3] === "session-created").at(-1).payload;
+  assert.equal(createdB.data.sessionID, "repoB-1");
+  assert.equal(createdB.clearedFrom, undefined, "different repo must never inherit clearedFrom");
+
+  // 2. Live fork passes forkedFrom via ctx.session.get + directory.
+  const ctxFork = fakeCtx([], {
+    directory: "/repo-c",
+    sessionGet: async () => ({ fork_session_id: "orig-root" }),
+  });
+  await p.setup(ctxFork);
+  await ctxFork.hooks["session.fork"]({ sessionID: "fork-child" });
+  const forkCall = calls.filter((c) => c.argv[3] === "session-forked").at(-1).payload;
+  assert.deepEqual(forkCall, { sessionID: "fork-child", forkedFrom: "orig-root", directory: "/repo-c" });
+
+  // 3. write pre-stat sets existedBefore without spawning pre-tool brot.
+  const tmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "brot-oc-stat-"));
+  try {
+    const newFile = pathMod.join(tmpDir, "fresh.txt");
+    const existingFile = pathMod.join(tmpDir, "existing.txt");
+    fsMod.writeFileSync(existingFile, "old\n");
+    const ctxW = fakeCtx([], { directory: tmpDir });
+    await p.setup(ctxW);
+    const beforeCalls = calls.length;
+    await ctxW.hooks["tool.execute.before"]({ sessionID: "w-sid", callID: "c1", tool: "write", input: { path: newFile } });
+    await ctxW.hooks["tool.execute.before"]({ sessionID: "w-sid", callID: "c2", tool: "write", input: { path: existingFile } });
+    assert.equal(calls.length, beforeCalls, "write pre-stat must not spawn brot");
+    fsMod.writeFileSync(newFile, "new\n");
+    await ctxW.hooks["tool.execute.after"]({ sessionID: "w-sid", callID: "c1", tool: "write", status: "completed", input: { path: newFile } });
+    await ctxW.hooks["tool.execute.after"]({ sessionID: "w-sid", callID: "c2", tool: "write", status: "completed", input: { path: existingFile } });
+    const afterWrites = calls.filter((c) => c.argv[3] === "tool-after").slice(-2);
+    assert.equal(afterWrites[0].payload.existedBefore, false);
+    assert.equal(afterWrites[1].payload.existedBefore, true);
+  } finally {
+    fsMod.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. dispose forwards location-shutdown for active roots in that directory.
+  disposeA();
+  await tick();
+  const shut = calls.filter((c) => c.argv[3] === "location-shutdown");
+  assert.ok(shut.some((c) => c.payload.sessionID === "repoA-1" && c.payload.directory === "/repo-a"));
+
+  // 5. pendingContext caps at 4 entries across compaction loops.
+  const ctxLoop = fakeCtx(
+    Array.from({ length: 8 }, () => ({ type: "session.compaction.ended", data: { sessionID: "loop-s" } })),
+    { directory: "/repo-loop" },
+  );
+  await p.setup(ctxLoop);
+  await tick();
+  const eLoop = { sessionID: "loop-s", system: [] };
+  ctxLoop.hooks["session.context"](eLoop);
+  assert.equal(eLoop.system[0].text.split("\n").length, 4);
+});
+
+test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real brot binary", async (t) => {
   const corpusRoot = process.env.BROT_EVAL_CORPUS;
   if (!corpusRoot) {
     t.skip("BROT_EVAL_CORPUS is not set");
@@ -452,6 +523,7 @@ test("eval corpus replay (all 23 Schema v2 scenarios) through real brot.js + rea
   }
 
   let scenariosRun = 0;
+  let expectedOpencode = 0;
   let stepsRun = 0;
   try {
     if (path.isAbsolute(brotBin)) {
@@ -464,6 +536,7 @@ test("eval corpus replay (all 23 Schema v2 scenarios) through real brot.js + rea
     for (const file of files) {
       const doc = JSON.parse(fs.readFileSync(file, "utf8"));
       if (!doc.harnesses.includes("opencode")) continue;
+      expectedOpencode++;
 
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "brot-oc-v2-"));
       const root = fs.realpathSync(tmp);
@@ -739,16 +812,39 @@ test("eval corpus replay (all 23 Schema v2 scenarios) through real brot.js + rea
             } else if (expect.zero_new_objects) {
               assert.equal(added.length, 0, `${label}: expected 0 new objects, got ${JSON.stringify(added)}`);
             }
+          } else if (step.kind === "location-shutdown") {
+            const sid = sessionIds[activeAlias];
+            const before = maxEventId(db);
+            ctx.pushEvent({ type: "location.shutdown", location: { directory: repo } });
+            const rows = await waitEvents(db, before, 1, label);
+            assert.equal(rows[0].event, "location-shutdown", `${label}: event`);
+            assert.equal(rows[0].outcome, wantOutcome, `${label}: outcome`);
+            if (expect.session_liveness_by_harness?.opencode) {
+              const live = queryDb(db, (d) =>
+                d.prepare("SELECT liveness FROM sessions WHERE harness='opencode' AND harness_session_id=?").get(sid)?.liveness,
+              );
+              assert.equal(live, expect.session_liveness_by_harness.opencode, `${label}: liveness`);
+            }
           } else if (step.kind === "file-write") {
+            const p = expand(step.path, vars);
+            const callId = `write-${stepsRun}`;
+            const sid = sessionIds[activeAlias];
+            // Pre-stat BEFORE fixture_ops materializes the write (real brot.js C301 path!).
+            await ctx.hooks["tool.execute.before"]({
+              sessionID: sid,
+              callID: callId,
+              tool: "write",
+              input: { path: p, content: "hi\n" },
+            });
             if (step.fixture_ops) applyFixtureOps(root, step.fixture_ops, vars);
             const beforeObjs = queryObjects(db);
             const beforeEv = maxEventId(db);
-            const p = expand(step.path, vars);
             await ctx.hooks["tool.execute.after"]({
-              sessionID: sessionIds[activeAlias],
+              sessionID: sid,
+              callID: callId,
               tool: "write",
               status: "completed",
-              input: { path: path.basename(p), content: "hi\n" },
+              input: { path: p, content: "hi\n" },
               result: { output: `Created file: ${path.basename(p)}` },
             });
             let rows = await waitEvents(db, beforeEv, 1, label);
@@ -756,7 +852,18 @@ test("eval corpus replay (all 23 Schema v2 scenarios) through real brot.js + rea
               rows = await waitEvents(db, beforeEv, rows.length + 1, label);
             }
             assert.equal(rows.find((r) => r.event === "tool-after").outcome, wantOutcome, `${label}: outcome`);
-            assert.equal(queryObjects(db).slice(beforeObjs.length).length, 0, `${label}: opencode write must not register`);
+            const added = queryObjects(db).slice(beforeObjs.length);
+            const wantList = expect.objects_added_by_harness?.opencode ?? expect.objects_added;
+            if (wantList) {
+              assert.equal(added.length, wantList.length, `${label}: object count mismatch: ${JSON.stringify(added)}`);
+              for (let i = 0; i < wantList.length; i++) {
+                assert.equal(added[i].type, wantList[i].type, `${label}: type`);
+                assert.ok(added[i].locator_key.includes(wantList[i].match), `${label}: match`);
+                assert.ok(added[i].origin.endsWith(`:${wantList[i].rule}`), `${label}: rule`);
+              }
+            } else if (expect.zero_new_objects) {
+              assert.equal(added.length, 0, `${label}: expected 0 new objects, got ${JSON.stringify(added)}`);
+            }
           } else if (step.kind === "brot-cli") {
             if (step.fixture_ops) applyFixtureOps(root, step.fixture_ops, vars);
             const args = step.args.map((a) =>
@@ -815,11 +922,12 @@ test("eval corpus replay (all 23 Schema v2 scenarios) through real brot.js + rea
         scenariosRun++;
       } finally {
         if (ctx) ctx.close();
-        if (teardown) teardown();
+        if (teardown) await teardown();
         fs.rmSync(tmp, { recursive: true, force: true });
       }
     }
-    assert.equal(scenariosRun, 23, `expected all 23 OpenCode scenarios to run, ran ${scenariosRun}`);
+    assert.equal(scenariosRun, expectedOpencode, `expected all ${expectedOpencode} OpenCode scenarios to run, ran ${scenariosRun}`);
+    assert.ok(scenariosRun >= 23, `expected >= 23 OpenCode scenarios to run, ran ${scenariosRun}`);
     assert.ok(stepsRun >= 100, `expected >= 100 OpenCode steps replayed, ran ${stepsRun}`);
   } finally {
     globalThis.Bun = savedBun;
