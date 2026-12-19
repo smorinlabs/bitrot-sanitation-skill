@@ -10,7 +10,9 @@ Choose the integration mode that fits your workflow (mode letters match [`bitrot
 | **[Mode B: Hooks Only (No Skill)](#mode-b-hooks-only-no-skill)** | Same as Mode A | Same as Mode A | No | Per harness (Codex `/hooks`, Muse `approve`) |
 | **[Mode C: Skill Only (No Hooks)](#mode-c-skill-only-no-hooks)** | No *(agent registers explicitly)* | No | Yes | None |
 
-> **Switching modes:** Remove any overlapping manual hooks or standalone skill symlinks before installing the full plugin (and remove the full plugin before switching to Hooks-only or Skill-only) so hooks do not fire twice or silently change modes on upgrade.
+> **CLI direct setup alternative (`brot 0.11+`):** If you prefer not to install via a marketplace plugin (or use OpenCode/Antigravity without cloning this repository), you can run `brot skill install` directly from the CLI. `brot skill status` detects installed plugins and `brot skill install` automatically skips plugin-managed harnesses so skills and hooks are never double-installed. On Muse, `brot skill install` hands hook installation off to the native Muse plugin commands below.
+>
+> **Switching modes:** Remove any overlapping manual hooks or standalone skill symlinks (`brot skill uninstall` removes CLI-installed direct files while leaving plugins untouched) before switching channels so hooks do not fire twice.
 
 ---
 

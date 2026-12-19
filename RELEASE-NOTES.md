@@ -1,5 +1,17 @@
 # Release notes
 
+## Unreleased (target v0.4.0)
+
+**Requires `brot` `>=0.11.0, <0.12.0`.** P32 makes no hook declaration changes (PR #25 since `v0.3.0` added `EnterWorktree`/`ExitWorktree`/`apply_patch`/MCP matchers to Claude Code and Codex hooks).
+
+### Changed
+- **Thin-wrapper `SKILL.md` cutover (`P32`):** replaced `plugins/brot/skills/brot/SKILL.md` with a ~20-line thin stub (`metadata.brot-stub: "1"`) carrying the `brot object clean` invariant and delegating progressive-disclosure guidance to `brot skill view` / `brot skill view <topic>` (with a `--help` fallback for older `brot` binaries). Removed duplicated `plugins/brot/skills/brot/references/*.md` — the `brot` CLI is now the single source of truth, so future CLI upgrades automatically update agent instructions without plugin releases or Codex/Muse re-trust.
+- **Supported `brot` range (`DS-03`):** raised `plugins/brot/compat.toml` floor to `>=0.11.0, <0.12.0` (advertising `cli-skill-guide` and `skill-setup`).
+- **OpenCode ownership header:** added `// brot-managed: v1` line 1 header to `plugins/brot/opencode/brot.js` for byte-for-byte parity with `brot skill install --harness opencode`.
+- **Parity tests (`tests/parity.py`):** verifies thin-stub line budget, removal of `references/`, `compat.toml` range, and (when a `brot >=0.11` binary is present via `BROT_BIN` or `PATH`) end-to-end parity between plugin files and `brot skill install`.
+
+> **Final re-approval on Codex and Muse (DS-05):** because this release shrinks `plugins/brot/skills/brot/` and updates `compat.toml` / `opencode/brot.js`, Codex and Muse ask to re-trust/re-approve once on upgrade. Future pure-CLI `brot` releases will update agent guidance automatically without requiring another plugin release.
+
 ## v0.3.0 (2026-12-17)
 
 **Supports `brot` 0.10.0. Hook definitions are unchanged on every harness.** `brot` 0.10 changes wording and output only; its exit codes, error codes and error envelope are unchanged.

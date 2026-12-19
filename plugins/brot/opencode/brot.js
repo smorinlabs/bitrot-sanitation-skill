@@ -1,5 +1,6 @@
+// brot-managed: v1
 // brot plugin for OpenCode (V2 server plugin, no dependencies).
-// Install: copy or symlink this file into ~/.config/opencode/plugins/.
+// Install: `brot skill install --harness opencode` or copy/symlink into ~/.config/opencode/plugins/.
 // Every handler forwards the object OpenCode gave it to
 // `brot hook opencode <event>` on stdin. Missing brot, spawn failures, and
 // malformed stdout fail open; only an explicit pre-tool guard `"deny"` throws
