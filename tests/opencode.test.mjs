@@ -1425,13 +1425,26 @@ test("NEW-M2/L2: multi-instance disposal isolates ownership, avoids duplicate sh
     );
 
     // Let Instance D's stale resolveForkInfo settle AFTER Instance E started fork-mid;
-    // it must emit no session-forked and must not corrupt Instance E's ownership.
+    // it must emit no session-forked and must not corrupt Instance E's reservation or ownership.
     releaseFork();
     await forkPromise;
     assert.equal(
       calls.filter((c) => c.argv[3] === "session-forked" && c.payload.sessionID === "fork-mid").length,
       0,
       "disposed instance D must not emit session-forked after late resolveForkInfo",
+    );
+    // A subsequent tool event on Instance E must NOT emit a duplicate session-created.
+    calls.length = 0;
+    await ctxE.hooks["tool.execute.after"]({
+      sessionID: "fork-mid",
+      tool: "shell",
+      directory: dirA,
+      input: { command: "echo second-tool-e" },
+    });
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-created").length,
+      0,
+      "late fork settlement on disposed D must not clear E's startedRoots reservation",
     );
     calls.length = 0;
     await disposeE();
@@ -1440,6 +1453,50 @@ test("NEW-M2/L2: multi-instance disposal isolates ownership, avoids duplicate sh
       ["fork-mid"],
       "Instance E must still cleanly own and shut down fork-mid",
     );
+
+    // Reverse ordering (L2): Instance F begins resolving a fork for `fork-rev`,
+    // Instance G claims `fork-rev` via `session.created` BEFORE F disposes,
+    // then F disposes (and its stale fork resolves). G's `startedRoots` entry
+    // must survive intact so G's next tool event does NOT emit a duplicate `session-created`.
+    let releaseForkRev;
+    const forkRevGate = new Promise((r) => {
+      releaseForkRev = r;
+    });
+    const ctxF = fakeCtx([], {
+      directory: dirA,
+      sessionGet: async () => {
+        await forkRevGate;
+        return { parentID: "orig-rev", directory: dirA };
+      },
+    });
+    const disposeF = await p.setup(ctxF);
+    const forkRevPromise = ctxF.hooks["session.fork"]({ sessionID: "fork-rev", directory: dirA });
+
+    const ctxG = fakeCtx(
+      [{ type: "session.created", data: { sessionID: "fork-rev", directory: dirA } }],
+      { directory: dirA },
+    );
+    const disposeG = await p.setup(ctxG);
+    await tick();
+
+    // F disposes while its fork is still pending and G owns `fork-rev`.
+    await disposeF();
+    releaseForkRev();
+    await forkRevPromise;
+
+    calls.length = 0;
+    await ctxG.hooks["tool.execute.after"]({
+      sessionID: "fork-rev",
+      tool: "shell",
+      directory: dirA,
+      input: { command: "echo after-f-dispose" },
+    });
+    assert.equal(
+      calls.filter((c) => c.argv[3] === "session-created").length,
+      0,
+      "disposing F must not clear G's startedRoots reservation or trigger a duplicate session-created",
+    );
+    await disposeG();
   } finally {
     globalThis.Bun.spawn = savedSpawn;
     fsMod.rmSync(tmp, { recursive: true, force: true });

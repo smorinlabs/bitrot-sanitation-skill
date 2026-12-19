@@ -282,10 +282,10 @@ def parse_toml_strict_fallback(raw):
     return data
 
 
-def parse_compat_range():
+def parse_compat_range(path=COMPAT):
     # Read raw bytes so Python universal-newlines does NOT silently rewrite
     # bare `\r` into `\n` before TOML validation (M4).
-    raw = COMPAT.read_bytes().decode("utf-8")
+    raw = Path(path).read_bytes().decode("utf-8")
     if tomllib is not None:
         try:
             data = tomllib.loads(raw)
@@ -350,16 +350,40 @@ def test_parser_self_checks():
         fail("fallback TOML parser accepted duplicate keys")
     if parse_toml_strict_fallback('brot = ">=0.11.0, <0.12.0"\r') is not None:
         fail("fallback TOML parser accepted bare CR line ending")
+    # Exercise the actual file-reading path (`parse_compat_range`) on a temp file
+    # containing a bare `\r` so reverting `read_bytes()` to `read_text()` is caught.
+    with tempfile.TemporaryDirectory() as td:
+        cr_file = Path(td) / "compat.toml"
+        cr_file.write_bytes(b'brot = ">=0.11.0, <0.12.0"\r')
+        if parse_compat_range(cr_file) != (None, None, None):
+            fail("parse_compat_range file-reading path accepted bare CR line ending")
     nested_tricky = parse_frontmatter(
         "---\nname: brot\nmetadata:\n  other: # group\n    brot-stub: \"1\"\n    brot-managed-by: \"plugin\"\n---\n"
     )
     if nested_tricky is None or "brot-stub" in nested_tricky.get("metadata", {}):
         fail("YAML frontmatter parser flattened deeper nested metadata.other into metadata")
-    unquoted_int = parse_frontmatter(
-        "---\nname: brot\nmetadata:\n  brot-stub: 1\n  brot-managed-by: \"plugin\"\n---\n"
+    typed_scalars = parse_frontmatter(
+        "---\n"
+        "name: brot\n"
+        "metadata:\n"
+        "  brot-stub: 1\n"
+        "  unquoted-bool: true\n"
+        "  quoted-bool: \"true\"\n"
+        "  unquoted-float: 1.5\n"
+        "  quoted-float: \"1.5\"\n"
+        "  unquoted-null: null\n"
+        "  quoted-null: \"null\"\n"
+        "---\n"
     )
-    if unquoted_int is None or unquoted_int.get("metadata", {}).get("brot-stub") == "1":
+    meta_t = (typed_scalars or {}).get("metadata", {})
+    if meta_t.get("brot-stub") == "1" or meta_t.get("brot-stub") != 1:
         fail("YAML frontmatter parser treated unquoted integer `brot-stub: 1` as string '1'")
+    if meta_t.get("unquoted-bool") is not True or meta_t.get("quoted-bool") != "true":
+        fail("YAML frontmatter parser failed quoted vs unquoted bool distinction")
+    if meta_t.get("unquoted-float") != 1.5 or meta_t.get("quoted-float") != "1.5":
+        fail("YAML frontmatter parser failed quoted vs unquoted float distinction")
+    if "unquoted-null" not in meta_t or meta_t["unquoted-null"] is not None or meta_t.get("quoted-null") != "null":
+        fail("YAML frontmatter parser failed quoted vs unquoted null distinction")
     if parse_frontmatter("---\nname: brot\nmetadata:\n  a: \"1\"\n   b: \"2\"\n---\n") is not None:
         fail("YAML frontmatter parser accepted over-indented sibling key")
     if parse_frontmatter("---\nname: brot\nmetadata:\n    a: \"1\"\n  b: \"2\"\n---\n") is not None:
