@@ -15,7 +15,7 @@ discipline across Claude Code, Codex, Muse, OpenCode, and Antigravity:
   (`[delete.mode-by-type]`), pre-tool raw-delete guard (`[guard]` /
   `[guard.rules]`), and individual hook rules via
   `brot config view --show-origin -o json`, `brot config validate -o json`, and
-  `brot rule list|view|explain`;
+  (`brot 0.10+`) `brot rule list|view|explain`;
 - clean up through `brot object clean`, with a `--dry-run` plan
   (`effective_policy`, `risk_class`), policy-compliant consent, selectable
   soft-delete modes, and a report;

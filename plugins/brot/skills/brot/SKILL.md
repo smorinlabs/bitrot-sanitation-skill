@@ -39,8 +39,9 @@ distinct jobs:
    stop registering. Do not keep a registry in notes or files.
 2. Compare `version` with the range in `../../compat.toml` and note reported
    `capabilities` (`post-compact-context`, `cleanup-policy`,
-   `soft-delete-modes`, `pre-tool-guard`, `rule-registry`). Out of range or
-   missing expected capabilities → report the installed version, range, and
+   `soft-delete-modes`, `pre-tool-guard` on all supported versions; plus
+   `rule-registry` on `brot 0.10+`). Out of range or missing an expected
+   capability for that version → report the installed version, range, and
    capabilities, then continue.
 3. Check that hooks are running (`references/degraded-modes.md`, "Are hooks
    running?"). Report a problem once per session per cause.
@@ -53,7 +54,7 @@ distinct jobs:
 | Say what must happen before it can go | `brot blocker add <obj> --condition … --ref …` or `--text …` | `references/blockers.md` |
 | See what is outstanding | `brot object list`, `brot object view <obj>` | `references/registration.md` |
 | Check cleanup policy, delete modes, or guard | `brot config view --show-origin -o json`, `brot config validate -o json` | `references/cleanup.md` |
-| Inspect or explain hook capture/guard rules | `brot rule list`, `brot rule view <code\|name>`, `brot rule explain "<cmd>"` | `brot rule --help` |
+| Inspect or explain hook capture/guard rules *(brot 0.10+)* | `brot rule list`, `brot rule view <code\|name>`, `brot rule explain "<cmd>"` *(on 0.9.x, use `brot config view --show-origin`)* | `brot rule --help` |
 | Clean up | `brot object clean <obj> --dry-run` first, follow `[clean] policy`, then clean | `references/cleanup.md` |
 | Restore a soft-deleted object | `brot object restore <obj>` | `references/cleanup.md` |
 | Take over a dead session's objects | `brot object adopt <obj>` or `brot session adopt <session>` | `references/cleanup.md` |

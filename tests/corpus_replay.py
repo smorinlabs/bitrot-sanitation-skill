@@ -30,6 +30,36 @@ import tempfile
 from pathlib import Path
 
 HARNESSES = ("claude-code", "codex", "muse", "antigravity")
+
+RECORDED_EVENT: dict[tuple[str, str], str] = {
+    ("claude-code", "SessionStart"): "session-start",
+    ("claude-code", "SessionEnd"): "session-end",
+    ("claude-code", "PreToolUse"): "pre-tool",
+    ("claude-code", "PostToolUse"): "post-tool-use",
+    ("claude-code", "PostToolUseFailure"): "post-tool-use-failure",
+    ("claude-code", "SubagentStart"): "subagent-start",
+    ("claude-code", "SubagentStop"): "subagent-stop",
+    ("claude-code", "PostCompact"): "post-compact",
+    ("codex", "SessionStart"): "session-start",
+    ("codex", "SessionEnd"): "session-end",
+    ("codex", "PreToolUse"): "pre-tool",
+    ("codex", "PostToolUse"): "post-tool-use",
+    ("codex", "SubagentStart"): "subagent-start",
+    ("codex", "SubagentStop"): "subagent-stop",
+    ("codex", "PostCompact"): "post-compact",
+    ("muse", "SessionStart"): "session-start",
+    ("muse", "SessionEnd"): "session-end",
+    ("muse", "PreToolUse"): "pre-tool",
+    ("muse", "PostToolUse"): "post-tool-use",
+    ("muse", "PostToolUseFailure"): "post-tool-use-failure",
+    ("muse", "SubagentStart"): "subagent-start",
+    ("muse", "SubagentStop"): "subagent-stop",
+    ("muse", "PostCompact"): "post-compact",
+    ("antigravity", "SessionStart"): "session-start",
+    ("antigravity", "PreToolUse"): "pre-tool",
+    ("antigravity", "PostToolUse"): "post-tool-use",
+    ("antigravity", "Stop"): "stop",
+}
 SESSION_ENV_KEYS = (
     "BROT_SESSION",
     "CLAUDE_CODE_SESSION_ID",
@@ -853,10 +883,13 @@ def _replay_one(
                     fail(f"{ctx}: hook wrote non-empty stderr: {p.stderr.decode(errors='replace')!r}")
                 out_combined += p.stdout.decode(errors="replace")
             rows = _hook_events_after(db, before_id)
+            want_event = RECORDED_EVENT.get((harness, native_ev))
             if len(rows) != len(handlers):
                 fail(f"{ctx}: expected {len(handlers)} hook_events row(s), got {rows}")
-            elif rows[-1][0] != harness or rows[-1][2] != expect_outcome:
-                fail(f"{ctx}: hook_events mismatch got={rows[-1]}, want=({harness}, *, {expect_outcome})")
+            else:
+                for row in rows:
+                    if row != (harness, want_event, expect_outcome):
+                        fail(f"{ctx}: hook_events mismatch got={row}, want=({harness}, {want_event}, {expect_outcome})")
             return out_combined
 
         for step in doc["steps"]:
@@ -1001,13 +1034,19 @@ def _replay_one(
                 if not run_pre and step.get("fixture_ops"):
                     _apply_fixture_ops(root, step["fixture_ops"], vars_map)
                 before_objs = _query_objects(db)
+                log_path = state_home / "brot/hook.log"
+                log_offset = log_path.stat().st_size if log_path.exists() else 0
                 ev, tool, payload, extra = _native_payload(harness, step, session_ids[active_alias], vars_map)
                 run_routed_hook(ev, tool, payload, extra, _expected_outcome(expect, harness), ctx)
                 if expect.get("hook_log_contains"):
-                    log_path = state_home / "brot/hook.log"
-                    log_text = log_path.read_text(encoding="utf-8") if log_path.exists() else ""
-                    if expect["hook_log_contains"] not in log_text:
-                        fail(f"{ctx}: hook.log missing {expect['hook_log_contains']!r}")
+                    if log_path.exists():
+                        with log_path.open("rb") as fh:
+                            fh.seek(log_offset)
+                            new_log = fh.read().decode("utf-8", errors="replace")
+                    else:
+                        new_log = ""
+                    if expect["hook_log_contains"] not in new_log:
+                        fail(f"{ctx}: hook.log missing {expect['hook_log_contains']!r} in new step records")
                 added = _query_objects(db)[len(before_objs):]
                 _check_added(ctx, expect, harness, added, step, fail)
                 continue

@@ -729,6 +729,9 @@ test("eval corpus replay (all 23 Schema v2 scenarios) through real brot.js + rea
                 assert.equal(added[i].type, wantList[i].type, `${label}: type`);
                 assert.ok(added[i].locator_key.includes(wantList[i].match), `${label}: match`);
                 assert.ok(added[i].origin.endsWith(`:${wantList[i].rule}`), `${label}: rule`);
+                if (expect.needs_validation) {
+                  assert.equal(added[i].needs_validation, 1, `${label}: expected needs_validation=1`);
+                }
                 if (expect.registered_by_child && step.subagent_id) {
                   assert.equal(added[i].owner, step.subagent_id, `${label}: child registration owner`);
                 }
@@ -771,6 +774,12 @@ test("eval corpus replay (all 23 Schema v2 scenarios) through real brot.js + rea
             if (expect.error_code) {
               assert.ok(combined.includes(expect.error_code), `${label}: missing ${expect.error_code}\n${combined}`);
             }
+            for (const spec of expect.needs_validation_cleared || []) {
+              const oid = Number(findObjId(spec).replace("obj_", ""));
+              const row = queryObjects(db).find((o) => o.id === oid);
+              assert.ok(row, `${label}: object exists for ${spec}`);
+              assert.equal(row.needs_validation, 0, `${label}: expected needs_validation=0 for ${spec}`);
+            }
             for (const [spec, wantSt] of Object.entries(expect.object_status || {})) {
               const oid = Number(findObjId(spec).replace("obj_", ""));
               const row = queryObjects(db).find((o) => o.id === oid);
@@ -781,6 +790,20 @@ test("eval corpus replay (all 23 Schema v2 scenarios) through real brot.js + rea
             }
             for (const pTmpl of expect.path_absent || []) {
               assert.ok(!fs.existsSync(resolveContained(root, pTmpl, vars)), `${label}: path absent ${pTmpl}`);
+            }
+            for (const b of expect.branch_exists || []) {
+              const ref = b.startsWith("refs/") ? b : `refs/heads/${b}`;
+              const chk = spawnSync("git", ["-C", repo, "show-ref", "--verify", "--quiet", ref], { env: gitEnv() });
+              assert.equal(chk.status, 0, `${label}: expected branch ${ref} to exist`);
+            }
+            for (const b of expect.branch_absent || []) {
+              const ref = b.startsWith("refs/") ? b : `refs/heads/${b}`;
+              const chk = spawnSync("git", ["-C", repo, "show-ref", "--verify", "--quiet", ref], { env: gitEnv() });
+              assert.notEqual(chk.status, 0, `${label}: expected branch ${ref} to be absent`);
+            }
+            if (expect.backup_ref_exists) {
+              const refs = execFileSync("git", ["-C", repo, "for-each-ref", "--format=%(refname)", "refs/brot/backup/"], { env: gitEnv(), encoding: "utf8" }).trim();
+              assert.ok(refs.length > 0, `${label}: expected at least one refs/brot/backup/* ref`);
             }
             for (const [pTmpl, body] of Object.entries(expect.file_content_equals || {})) {
               assert.equal(fs.readFileSync(resolveContained(root, pTmpl, vars), "utf8"), body, `${label}: file bytes`);

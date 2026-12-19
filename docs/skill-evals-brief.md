@@ -67,10 +67,14 @@ Evaluate each scrubbed handoff/control scenario across four explicit modes:
    without duplicate registrations.
 2. **Mode B — Hooks ON + Fall-Through / Non-Deterministic Item:** verify skill
    detects the hook gap and runs `brot object register` + safe cleanup.
-3. **Mode C — Hooks OFF (`[recognize] enabled = false` / `[guard] enabled = false`):**
+3. **Mode C — Hooks Absent (plugin or hooks disabled):**
+   disable the plugin (or its harness callbacks) so zero hook events run;
    verify skill detects hooks are absent (`references/degraded-modes.md`) and
    explicitly registers deterministic items.
-4. **Mode D — Negative Control (Ordinary Coding Task):** verify skill does NOT
+4. **Mode C2 — Hooks Installed, Capture/Guard Disabled (`[recognize] enabled = false` / `[guard] enabled = false`):**
+   keep hooks wired while capture and guards are turned off in config; verify
+   the skill handles the configured opt-out cleanly and registers explicitly.
+5. **Mode D — Negative Control (Ordinary Coding Task):** verify skill does NOT
    spuriously trigger on pure edits/tests with no trackable artifacts or cleanup.
 
 ## Hygiene Requirement
