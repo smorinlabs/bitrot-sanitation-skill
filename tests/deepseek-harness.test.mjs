@@ -468,9 +468,9 @@ test("tools/result trims huge write/shell payloads, skips untracked/remote tools
     assert.deepEqual(writeCall.payload.input, { file_path: "/w/demo/big.txt" });
     assert.equal(writeCall.payload.result.value.operation, "create");
     assert.equal(writeCall.payload.result.value.after, undefined);
-    // Verify capped bash stdout kept both head and tail.
+    // Verify capped bash stdout kept both head and tail within MAX_OUTPUT_CHARS.
     const outText = bashCall.payload.result.value.stdout.text;
-    assert.ok(outText.length <= 65_537);
+    assert.ok(outText.length <= 65_536);
     assert.ok(outText.startsWith("HEADER\n"));
     assert.ok(outText.endsWith("https://github.com/acme/demo/pull/99\n"));
     // Verify str_replace_editor create trimmed file_text.
@@ -489,6 +489,95 @@ test("tools/result trims huge write/shell payloads, skips untracked/remote tools
     }
     assert.equal(parent.injected.length, 1);
     assert.equal(parent.injected[0].content[0].text, "1 tracked object after compaction");
+    harness.dispose();
+  } finally {
+    process.env.PATH = oldPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("stalled brot subprocess fails open after finite deadline", async () => {
+  const dir = makeTmp("stalled-brot");
+  const binDir = join(dir, "bin");
+  const pidFile = join(dir, "stalled.pid");
+  mkdirSync(binDir, { recursive: true });
+  const script = join(binDir, "brot");
+  writeFileSync(
+    script,
+    `#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+setInterval(() => {}, 60_000);
+`,
+  );
+  chmodSync(script, 0o755);
+
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${oldPath}`;
+  try {
+    const harness = fakeCtx();
+    plugin.apply(harness.ctx);
+    const agent = makeAgent("ses-stall", { cwd: "/w/demo" });
+
+    // 1. Awaited pre-tool fails open to next() and kills the stalled child.
+    const started = Date.now();
+    let nextCalled = false;
+    const decision = await harness.waterfall(
+      "tools/pre-execute",
+      {
+        callId: "c-stall",
+        name: "bash",
+        arguments: { command: "rm -rf /tmp/scratch" },
+        agent,
+      },
+      async () => {
+        nextCalled = true;
+        return { kind: "allow" };
+      },
+    );
+    const elapsedMs = Date.now() - started;
+
+    assert.equal(nextCalled, true, "pre-tool must fail open to next() when brot stalls");
+    assert.deepEqual(decision, { kind: "allow" });
+    assert.ok(elapsedMs >= 1500 && elapsedMs < 8000, `expected timeout ~2s, got ${elapsedMs}ms`);
+
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    assert.ok(Number.isInteger(pid) && pid > 0);
+    const killDeadline = Date.now() + 2000;
+    let alive = true;
+    while (alive && Date.now() < killDeadline) {
+      try {
+        process.kill(pid, 0);
+        await new Promise((r) => setTimeout(r, 25));
+      } catch {
+        alive = false;
+      }
+    }
+    assert.equal(alive, false, `stalled child pid ${pid} should have been terminated`);
+
+    // 2. Fire-and-forget call (`agent/disposed`) also kills a stalled child.
+    rmSync(pidFile, { force: true });
+    await harness.emit("agent/disposed", { agent });
+    const spawnDeadline = Date.now() + 2000;
+    while (Date.now() < spawnDeadline) {
+      try {
+        if (readFileSync(pidFile, "utf8").trim()) break;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const bgPid = Number(readFileSync(pidFile, "utf8").trim());
+    assert.ok(Number.isInteger(bgPid) && bgPid > 0);
+    const bgKillDeadline = Date.now() + 5000;
+    let bgAlive = true;
+    while (bgAlive && Date.now() < bgKillDeadline) {
+      try {
+        process.kill(bgPid, 0);
+        await new Promise((r) => setTimeout(r, 50));
+      } catch {
+        bgAlive = false;
+      }
+    }
+    assert.equal(bgAlive, false, `stalled fire-and-forget child pid ${bgPid} should have been terminated`);
     harness.dispose();
   } finally {
     process.env.PATH = oldPath;

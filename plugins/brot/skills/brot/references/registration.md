@@ -9,15 +9,16 @@ When the plugin's hooks run, `brot` registers, from each shell command:
 - pull requests (`gh pr create`), except on Antigravity where `PostToolUse` omits
   command stdout (register PRs created in Antigravity by hand).
 
-New files register automatically on Claude Code (its `Write` tool), Borg One
-(its `Write` tool when `file_created` is `true`), Antigravity (`write_file`
-without `Overwrite`/`Append`, and `write_to_file` without `Overwrite`), and
-DeepSeek Harness (`write` create and `str_replace_editor` create; harness
-paths such as `~/.gemini`, `~/.opencode`, `~/.local/state/opencode`, `~/.pi`,
-and `~/.dsh` are excluded by default). Muse, OpenCode, and Pi file writes, Codex
+New files created outside any git work tree register automatically on Claude
+Code (its `Write` tool), Borg One (its `Write` tool when `file_created` is
+`true`), Antigravity (`write_file` without `Overwrite`/`Append`, and
+`write_to_file` without `Overwrite`), and DeepSeek Harness (`write` create and
+`str_replace_editor` create; harness paths such as `~/.gemini`, `~/.opencode`,
+`~/.local/state/opencode`, `~/.pi`, and `~/.dsh` are excluded by default).
+Files created inside a git work tree, Muse, OpenCode, and Pi file writes, Codex
 `apply_patch`, Borg One `Write` overwrites, DeepSeek Harness `write` updates,
-and Antigravity overwrites or
-appends register nothing: register those files by hand when they matter.
+and Antigravity overwrites or appends register nothing: register those files by
+hand when they matter.
 
 Explicit `brot` commands in the agent shell attribute automatically to the
 current session through each harness's environment variable
@@ -25,9 +26,11 @@ current session through each harness's environment variable
 `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, or `BORG1_SESSION_ID` /
 `PI_SESSION_ID` / `DSH_SESSION_ID` on `brot` builds with native
 `borg1`/`pi`/`deepseek-harness` support, post-`0.10.0`; on `brot <= 0.10.0` in
-Borg One, Pi, or DeepSeek Harness, set
-`BROT_SESSION="other:$BORG1_SESSION_ID"` / `BROT_SESSION="other:$PI_SESSION_ID"`
-/ `BROT_SESSION="other:$DSH_SESSION_ID"` or pass `--session other:<id>`).
+Borg One, Pi, or DeepSeek Harness, export
+`export BROT_SESSION="other:$BORG1_SESSION_ID"` /
+`export BROT_SESSION="other:$PI_SESSION_ID"` /
+`export BROT_SESSION="other:$DSH_SESSION_ID"` in a persistent shell, or pass
+`--session other:<id>` on each command).
 
 A hook registration is marked "needs validation" until someone confirms it
 (`brot object validate <obj>`). `brot blocker list` (JSON `needs_validation[]`) labels these objects. Recognize

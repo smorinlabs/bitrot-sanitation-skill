@@ -15,7 +15,9 @@ import { isAbsolute, join } from "node:path";
 export const name = "brot";
 
 const MAX_OUTPUT_CHARS = 65_536;
-const HALF_OUTPUT_CHARS = 32_768;
+const HEAD_OUTPUT_CHARS = Math.floor((MAX_OUTPUT_CHARS - 1) / 2);
+const TAIL_OUTPUT_CHARS = MAX_OUTPUT_CHARS - 1 - HEAD_OUTPUT_CHARS;
+const HOOK_TIMEOUT_MS = 2000;
 const MAX_MAP_ENTRIES = 256;
 const SESSION_FORMAT_VERSION = 4;
 
@@ -59,8 +61,8 @@ function projectKey(cwd) {
 }
 
 function resolveDshHome() {
-  const raw = process.env.DSH_HOME && process.env.DSH_HOME.trim();
-  if (!raw) return join(homedir(), ".dsh");
+  const raw = process.env.DSH_HOME;
+  if (!raw || !raw.trim()) return join(homedir(), ".dsh");
   if (raw === "~") return homedir();
   if (raw.startsWith("~/")) return join(homedir(), raw.slice(2));
   return raw;
@@ -93,8 +95,9 @@ function makeContextMessage(text) {
 function capText(text) {
   if (typeof text !== "string") return undefined;
   if (text.length <= MAX_OUTPUT_CHARS) return text;
-  // Keep both leading output and trailing output (PR URLs, PTY exit trailers).
-  return `${text.slice(0, HALF_OUTPUT_CHARS)}\n${text.slice(-HALF_OUTPUT_CHARS)}`;
+  // Keep both leading output and trailing output (PR URLs, PTY exit trailers)
+  // within MAX_OUTPUT_CHARS including the newline separator.
+  return `${text.slice(0, HEAD_OUTPUT_CHARS)}\n${text.slice(-TAIL_OUTPUT_CHARS)}`;
 }
 
 function resolveCwd(ctx, session) {
@@ -238,21 +241,36 @@ function brot(event, payload, wait) {
     return Promise.resolve("");
   }
   return new Promise((resolve) => {
+    let settled = false;
+    let timer;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(value);
+    };
     try {
       const p = spawn("brot", ["hook", "deepseek-harness", event], {
         stdio: ["pipe", wait ? "pipe" : "ignore", "ignore"],
         env: { ...process.env, PLUGIN_ROOT: import.meta.dirname },
       });
+      timer = setTimeout(() => {
+        try {
+          p.kill();
+        } catch {}
+        finish("");
+      }, HOOK_TIMEOUT_MS);
+      timer.unref?.();
       let out = "";
-      p.on("error", () => resolve(""));
+      p.on("error", () => finish(""));
       if (wait && p.stdout) p.stdout.on("data", (d) => (out += d));
-      p.on("close", () => resolve(wait ? out : ""));
+      p.on("close", () => finish(wait ? out : ""));
       if (p.stdin) {
         p.stdin.on("error", () => {});
         p.stdin.end(input);
       }
     } catch {
-      resolve(""); // brot missing or failed: never break the session (DG-01)
+      finish(""); // brot missing or failed: never break the session (DG-01)
     }
   });
 }

@@ -238,7 +238,7 @@ Wire only the hook definitions from `plugins/brot/` into your harness, skipping 
 
 - **OpenCode:** run `opencode plugin add 'github:smorinlabs/bitrot-sanitation-skill#main::path:plugins/brot/opencode'` (or symlink [`plugins/brot/opencode`](plugins/brot/opencode) into `~/.config/opencode/plugins/brot`).
 - **Pi:** symlink only [`plugins/brot/pi/brot.ts`](plugins/brot/pi/brot.ts) into `~/.pi/agent/extensions/brot.ts` *(requires a `brot` build with native `pi` (`Harness::Pi`) support, post-`0.10.0`, e.g. `feat/pi-harness-support` until released)*.
-- **DeepSeek Harness (`dsh`):** add only the `brot.mjs` entry in `~/.dsh/cordis.patch.yml` (or run `dsh plugin --profile <name> add ./plugins/brot/deepseek-harness`), skipping `~/.dsh/skills/brot` *(requires a `brot` build with native `deepseek-harness` support, post-`0.10.0`)*.
+- **DeepSeek Harness (`dsh`):** clone this repo (or point `CLONE_DIR` to an existing clone's absolute path), then add only the `"$CLONE_DIR/plugins/brot/deepseek-harness/brot.mjs"` entry in `${DSH_HOME:-~/.dsh}/cordis.patch.yml` (or run `dsh plugin --profile <name> add "$CLONE_DIR/plugins/brot/deepseek-harness"`), skipping `${DSH_HOME:-~/.dsh}/skills/brot` *(requires a `brot` build with native `deepseek-harness` support, post-`0.10.0`)*.
 - **Claude Code / Codex / Antigravity:** merge [`plugins/brot/hooks/hooks.json`](plugins/brot/hooks/hooks.json), [`plugins/brot/hooks/codex-hooks.json`](plugins/brot/hooks/codex-hooks.json), or [`plugins/brot/hooks.json`](plugins/brot/hooks.json) into your harness's hooks config *(Antigravity `v0.2.0+` hooks require Antigravity `>= 1.5.32`)*.
 - **Borg One (`borg1`):** merge [`plugins/brot/hooks/borg1-hooks.toml`](plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded) or `<repo>/.borg1/config.toml` (project hooks, requires repo trust via `borg1 trust allow`).
 - **Muse:** install a local plugin containing only `capabilities.hooks` from [`plugins/brot/.muse-plugin/plugin.json`](plugins/brot/.muse-plugin/plugin.json), then run `muse plugins approve brot`.
@@ -286,7 +286,7 @@ mkdir -p ~/.config/opencode/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
 
-*(For Agent Skills clients outside the 8 recognized harnesses—and for Borg One, Pi, or DeepSeek Harness on `brot <= 0.10.0`, which is in `compat.toml`'s range but does not yet read `BORG1_SESSION_ID` / `PI_SESSION_ID` / `DSH_SESSION_ID`—set a stable `BROT_SESSION=other:<session-id>` (e.g., `BROT_SESSION="other:$BORG1_SESSION_ID"`, `BROT_SESSION="other:$PI_SESSION_ID"`, or `BROT_SESSION="other:$DSH_SESSION_ID"`) so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
+*(For Agent Skills clients outside the 8 recognized harnesses—and for Borg One, Pi, or DeepSeek Harness on `brot <= 0.10.0`, which is in `compat.toml`'s range but does not yet read `BORG1_SESSION_ID` / `PI_SESSION_ID` / `DSH_SESSION_ID`—export a stable `BROT_SESSION=other:<session-id>` in a persistent shell (e.g., `export BROT_SESSION="other:$BORG1_SESSION_ID"`, `export BROT_SESSION="other:$PI_SESSION_ID"`, or `export BROT_SESSION="other:$DSH_SESSION_ID"`) or pass `--session other:<session-id>` on each command so registrations are not recorded as `unattributed`. See [`docs/installation.md#mode-c-skill-only-no-hooks`](docs/installation.md#mode-c-skill-only-no-hooks) for Muse CLI skill options and copy caveats.)*
 
 ### 3. Verify
 
