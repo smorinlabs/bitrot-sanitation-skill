@@ -11,7 +11,7 @@ distinct jobs:
 
 - **What hooks do (deterministic background plumbing):** Thin harness callbacks
   (`brot hook <harness> <event>` across Claude Code, Codex, Muse, OpenCode,
-  Antigravity, and Borg One (`borg1`)) auto-capture supported creations as
+  Antigravity, Borg One (`borg1`), and Pi) auto-capture supported creations as
   `needs_validation` (`C101`–`C401` plus user-defined `UC001`–`UC999`),
   non-blockingly auto-close already-tracked objects when a delete/close/merge
   command succeeds on installations reporting the `auto-close-capture`

@@ -12,18 +12,19 @@ When the plugin's hooks run, `brot` registers, from each shell command:
 New files register automatically on Claude Code (its `Write` tool), Borg One
 (its `Write` tool when `file_created` is `true`), and Antigravity (`write_file`
 without `Overwrite`/`Append`, and `write_to_file` without `Overwrite`; harness
-paths such as `~/.gemini`, `~/.opencode`, and `~/.local/state/opencode` are
-excluded by default). Muse and OpenCode file writes, Codex `apply_patch`, Borg
-One `Write` overwrites, and Antigravity overwrites or appends register nothing:
-register those files by hand when they matter.
+paths such as `~/.gemini`, `~/.opencode`, `~/.local/state/opencode`, and
+`~/.pi` are excluded by default). Muse, OpenCode, and Pi file writes, Codex
+`apply_patch`, Borg One `Write` overwrites, and Antigravity overwrites or
+appends register nothing: register those files by hand when they matter.
 
 Explicit `brot` commands in the agent shell attribute automatically to the
 current session through each harness's environment variable
 (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`,
-`OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, or `BORG1_SESSION_ID` on
-`brot` builds with native `borg1` support, post-`0.10.0`; on `brot <= 0.10.0` in
-Borg One, set `BROT_SESSION="other:$BORG1_SESSION_ID"` or pass
-`--session other:<id>`).
+`OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, or `BORG1_SESSION_ID` /
+`PI_SESSION_ID` on `brot` builds with native `borg1`/`pi` support,
+post-`0.10.0`; on `brot <= 0.10.0` in Borg One or Pi, set
+`BROT_SESSION="other:$BORG1_SESSION_ID"` / `BROT_SESSION="other:$PI_SESSION_ID"`
+or pass `--session other:<id>`).
 
 A hook registration is marked "needs validation" until someone confirms it
 (`brot object validate <obj>`). `brot blocker list` (JSON `needs_validation[]`) labels these objects. Recognize
@@ -91,8 +92,8 @@ Blockers can be set at registration time:
   layer validation.
 
 Add `--json` (or `-o json`) when you need to read fields programmatically.
-After context compaction (`post-compact` on Claude Code, Codex, Muse, and
-OpenCode; `SessionStart` with `source: "compact"` on Borg One), hooks
+After context compaction (`post-compact` on Claude Code, Codex, Muse,
+OpenCode, and Pi; `SessionStart` with `source: "compact"` on Borg One), hooks
 automatically re-inject a bounded summary of tracked objects and blockers from
 stored rows.
 

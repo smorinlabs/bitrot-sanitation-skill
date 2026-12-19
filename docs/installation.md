@@ -1,6 +1,6 @@
 # Installation, Upgrades & Verification
 
-This plugin connects coding agents to the [`brot`](https://github.com/smorinlabs/bitrot-sanitation) CLI across **Claude Code**, **Codex**, **Muse**, **OpenCode**, **Antigravity**, and **Borg One (`borg1`)**.
+This plugin connects coding agents to the [`brot`](https://github.com/smorinlabs/bitrot-sanitation) CLI across **Claude Code**, **Codex**, **Muse**, **OpenCode**, **Antigravity**, **Borg One (`borg1`)**, and **Pi**.
 
 Choose the integration mode that fits your workflow (mode letters match [`bitrot-sanitation/docs/setup.md`](https://github.com/smorinlabs/bitrot-sanitation/blob/main/docs/setup.md)):
 
@@ -166,6 +166,31 @@ python3 -c 'import pathlib, tomllib; tomllib.loads(pathlib.Path("~/.borg1/config
 - **Verify:** run the [three verification checks](#verifying-your-setup) below—confirm `borg1 skills list` (or `/skills` in the TUI) lists `brot` (you can also run `borg1 skills validate "$CLONE_DIR/plugins/brot/skills/brot"`), `brot doctor` reports `borg1` as declared with recent events once a session starts, and the shell attribution probe attributes to your session via `BORG1_SESSION_ID` (exported in both `Bash` and `Monitor`).
 - **Uninstall (Mode A):** remove the four `brot-*` hook entries from `~/.borg1/config.toml` (and from any `<repo>/.borg1/config.toml` where you added project hooks) and remove the `~/.agents/skills/brot` (or `~/.borg1/skills/brot`) symlink.
 
+### Pi
+
+Requires a `brot` build with native `pi` (`Harness::Pi`) harness support (post-`0.10.0`; until a `brot` release includes it, install from the `feat/pi-harness-support` branch, e.g. `cargo install --git https://github.com/smorinlabs/bitrot-sanitation.git --branch feat/pi-harness-support --locked`). Although `brot` `0.10.0` passes `plugins/brot/compat.toml`'s current `>=0.9.0, <0.11.0` range, `brot <= 0.10.0` ignores `brot hook pi` and `PI_SESSION_ID`, leaving auto-capture, session attribution, and the `[guard]` pre-tool check silently inactive (`compat.toml` will update once a `brot` release ships `Harness::Pi`).
+
+Pi loads global extensions from `~/.pi/agent/extensions/` and skills from `~/.pi/agent/skills/` (or `~/.agents/skills/`), and also supports installing local Pi packages via `pi install`. Clone the repository (or set `CLONE_DIR` to your existing clone's absolute path) and either symlink both:
+
+```sh
+CLONE_DIR="$PWD/bitrot-sanitation-skill"
+git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+mkdir -p ~/.pi/agent/extensions ~/.pi/agent/skills
+ln -s "$CLONE_DIR/plugins/brot/pi/brot.ts" ~/.pi/agent/extensions/brot.ts
+ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.pi/agent/skills/brot
+```
+
+or install the Pi package directly:
+
+```sh
+pi install "$CLONE_DIR/plugins/brot"
+```
+
+- **Consent:** none for global extensions (`~/.pi/agent/extensions/` or global `settings.json` `packages`). Project-local installations under `<repo>/.pi/` require trusting the project folder in Pi.
+- **Upgrade (Mode A):** `git -C "$CLONE_DIR" pull` (both symlinks and local `pi install` paths pick up updated `pi/brot.ts` and `skills/brot` automatically).
+- **Verify:** start a Pi session, then run the [three verification checks](#verifying-your-setup) below. Confirm `brot doctor` reports `pi` as `declared, not-applicable` (globally) with recent events (`firing: true`)—if `pi` shows zero events, verify your `brot` binary includes `Harness::Pi`—and confirm Check 2 attributes via `PI_SESSION_ID`.
+- **Uninstall (Mode A):** remove both symlinks (`~/.pi/agent/extensions/brot.ts` and `~/.pi/agent/skills/brot`), or run `pi remove "$CLONE_DIR/plugins/brot"`.
+
 ---
 
 ## Mode B: Hooks Only (No Skill)
@@ -175,7 +200,7 @@ Use this mode if you want best-effort automatic object registration, session/sub
 Every hook file in `plugins/brot/` uses the exact command form recognized by `brot doctor`. When `brot` is missing from `PATH`:
 - **Claude Code, Codex & Borg One** hooks exit `0` silently.
 - **Antigravity** hooks exit `0` and print `{}` to satisfy its JSON stdout contract.
-- **OpenCode** (`brot.js`) catches spawn failures and fails open silently.
+- **OpenCode & Pi** (`brot.js` / `brot.ts`) catch spawn failures and fail open silently.
 - **Muse** executes `["brot", "hook", "muse", "<event>"]` directly without a shell guard; the hook reports a non-blocking failure (`should_block: false`) and does not interrupt the tool call.
 
 Wire only the hook definitions for your harness:
@@ -196,6 +221,15 @@ Wire only the hook definitions for your harness:
   ln -s "$CLONE_DIR/plugins/brot/opencode" ~/.config/opencode/plugins/brot
   ```
   - *Upgrade / Uninstall:* `opencode plugin update brot-opencode` / `opencode plugin remove brot-opencode` (or `git -C "$CLONE_DIR" pull` / remove `~/.config/opencode/plugins/brot` for symlinked installs).
+- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support (post-`0.10.0`, e.g. from the `feat/pi-harness-support` branch until a `brot` release includes it; `brot <= 0.10.0` silently ignores `brot hook pi` even though it passes `compat.toml`'s current range). Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
+  ```sh
+  CLONE_DIR="$PWD/bitrot-sanitation-skill"
+  git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
+  mkdir -p ~/.pi/agent/extensions
+  ln -s "$CLONE_DIR/plugins/brot/pi/brot.ts" ~/.pi/agent/extensions/brot.ts
+  ```
+  - *Verify:* start a Pi session and confirm `brot doctor` reports `pi` as `declared` with recent events (`firing: true`).
+  - *Upgrade / Uninstall:* `git -C "$CLONE_DIR" pull` to upgrade; remove `~/.pi/agent/extensions/brot.ts` to uninstall.
 - **Antigravity:** requires Antigravity `>= 1.5.32` for `v0.2.0+`'s `PreToolUse` hook (older `<= 1.5.24` processes treat `{}` as deny; restart into `1.5.32+`). Merge the `"brot"` hook group from [`plugins/brot/hooks.json`](../plugins/brot/hooks.json) into `~/.gemini/config/hooks.json` (global) or `<repo>/.agents/hooks.json` (workspace).
   - *Upgrade / Uninstall:* re-merge updated hook JSON if hooks change; remove the `"brot"` group from `hooks.json` to uninstall.
 - **Borg One (`borg1`):** merge the `[[hooks.*]]` tables from [`plugins/brot/hooks/borg1-hooks.toml`](../plugins/brot/hooks/borg1-hooks.toml) into `~/.borg1/config.toml` (user hooks, always loaded) or `<repo>/.borg1/config.toml` (project hooks, loaded when the repo is trusted via `borg1 trust allow` or `/trust on`). Requires a `brot` build with native `borg1` support (post-`0.10.0`).
@@ -227,7 +261,7 @@ git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 Then run only the snippet(s) for the harness(es) you use:
 
 ```sh
-# Shared Agent Skills dir (Antigravity, Borg One, Codex, Muse, OpenCode v2.5.1+, and tools reading ~/.agents/skills)
+# Shared Agent Skills dir (Antigravity, Borg One, Codex, Muse, OpenCode v2.5.1+, Pi, and tools reading ~/.agents/skills)
 mkdir -p ~/.agents/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 ```
@@ -258,7 +292,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 - The agent registers objects explicitly with `brot object register` instead of relying on automatic post-tool capture.
 - Session-start / `post-compact` context injection and the `[guard]` pre-tool raw-delete guard do not run.
 - `brot doctor` reports no hooks declared for the harness (expected in skill-only mode).
-- **Session attribution on unsupported harnesses (and `brot <= 0.10.0` on Borg One):** `brot` automatically reads session IDs from the six recognized harnesses (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, and — on `brot` builds with native `borg1` support, post-`0.10.0` — `BORG1_SESSION_ID`). Because `brot` `0.10.0` is within `compat.toml`'s current supported range (`>=0.9.0, <0.11.0`) but does not yet read `BORG1_SESSION_ID`, Borg One users on `brot <= 0.10.0` (as well as users of other Agent Skills clients without a recognized variable) should set a stable `BROT_SESSION=other:<session-id>` (for example `BROT_SESSION="other:$BORG1_SESSION_ID"`, or pass `--session other:<session-id>`) so non-interactive registrations do not record as `unattributed`.
+- **Session attribution on unsupported harnesses (and `brot <= 0.10.0` on Borg One / Pi):** `brot` automatically reads session IDs from the seven recognized harnesses (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, and — on `brot` builds with native `borg1`/`pi` support, post-`0.10.0` — `BORG1_SESSION_ID` and `PI_SESSION_ID`). Because `brot` `0.10.0` is within `compat.toml`'s current supported range (`>=0.9.0, <0.11.0`) but does not yet read `BORG1_SESSION_ID` or `PI_SESSION_ID`, Borg One and Pi users on `brot <= 0.10.0` (as well as users of other Agent Skills clients without a recognized variable) should set a stable `BROT_SESSION=other:<session-id>` (for example `BROT_SESSION="other:$BORG1_SESSION_ID"` or `BROT_SESSION="other:$PI_SESSION_ID"`, or pass `--session other:<session-id>`) so non-interactive registrations do not record as `unattributed`.
 - Run `brot doctor --discover` periodically to spot unregistered worktrees or branches near tracked repos.
 
 - **Upgrade (Mode C):** `git -C "$CLONE_DIR" pull` (for symlinked installs; re-copy for copied installs).
@@ -297,7 +331,7 @@ brot session list
 
 Under `registrations:`, find the `agent` row and note its `brot` session ID (for example `ses_7`), then find that same ID in `brot session list`. Its harness and native session ID must match the conversation that ran the command (the `[not verifiable]` note is expected for a `custom` object).
 
-If the registration has no session ID or points to a different session, inspect which environment variable reaches the agent shell (`BROT_SESSION` takes precedence over `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, and `BORG1_SESSION_ID`). Do not treat `brot object list` as scoped to the current session until this probe matches.
+If the registration has no session ID or points to a different session, inspect which environment variable reaches the agent shell (`BROT_SESSION` takes precedence over `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `MUSE_SESSION_ID`, `OPENCODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `BORG1_SESSION_ID`, and `PI_SESSION_ID`). Do not treat `brot object list` as scoped to the current session until this probe matches.
 
 ### 3. Check skill discovery (Modes A and C)
 
