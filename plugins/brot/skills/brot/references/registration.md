@@ -11,7 +11,8 @@ When the plugin's hooks run, `brot` registers, from each shell command:
 
 New files register automatically on Claude Code (its `Write` tool) and
 Antigravity (`write_file` without `Overwrite`/`Append`, and `write_to_file`
-without `Overwrite`; files under `~/.gemini` are excluded by default). Muse and
+without `Overwrite`; harness paths such as `~/.gemini`, `~/.opencode`, and
+`~/.local/state/opencode` are excluded by default). Muse and
 OpenCode file writes, Codex `apply_patch`, and Antigravity overwrites or appends
 register nothing: register those files by hand when they matter.
 

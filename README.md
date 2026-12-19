@@ -97,7 +97,7 @@ For CLI flags, full `brot_config.toml` configuration (`[clean] policy`, `[delete
 | **Claude Code** | `plugins/brot/hooks/hooks.json` + skill | 8 events (`SessionStart` incl. `compact` FYI, `SessionEnd`, `PreToolUse` `Bash\|ExitWorktree`, `PostToolUse` `Bash\|Write\|EnterWorktree`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`, `PostCompact`) | Enable the plugin |
 | **Codex** | `plugins/brot/hooks/codex-hooks.json` + skill | 7 events (no `PostToolUseFailure`); covers `Bash`, `apply_patch` create/delete (`C301`/`G306`), and GitHub MCP PR create/close (`C203`/`G205`) | Trust each hook in `/hooks` |
 | **Muse** | `plugins/brot/.muse-plugin/plugin.json` (native hooks + skill) | 8 events (`bash` and `shell` tool surfaces; `pre-tool` runs on every tool call; direct binary argv, non-blocking failure if `brot` is absent); file writes require explicit registration | `muse plugins approve brot` |
-| **OpenCode** | `plugins/brot/opencode/brot.js` + skill | V2 server module (OpenCode 2.3.0+, event-mapping exception per `HC-06`); handles `pre-tool`, `write` pre-stat (`C301`), `post-compact`, subagents, live fork parent resolution, workspace-scoped `/clear` linkage, and `location-shutdown` | None (loads as code) |
+| **OpenCode** | `plugins/brot/opencode/{package.json,brot.js}` + skill | V2 server plugin package (OpenCode 2.3.0+, audited on `v2.5.1`; event-mapping exception per `HC-06`); installs via `opencode plugin add` or `~/.config/opencode/plugins/` symlink; handles `pre-tool` (`deny` blocks via `throw`, `warn` queues for next context), `write` pre-stat (`C301`), `post-compact`, subagents, live fork parent resolution (`ctx.session.get`), per-session `directory` tracking, `PLUGIN_ROOT` version discovery, workspace-scoped `/clear` linkage, and `location-shutdown` | None (loads as code; disable via `"-brot"` in `opencode.json[c]`) |
 | **Antigravity** | `plugins/brot/hooks.json` (from `hooks/antigravity-hooks.json`), `.antigravity-plugin/plugin.json`, `.agents/plugins.json`, + skill | 4 events (`SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`); requires **Antigravity `>= 1.5.32`** for `v0.2.0+` `PreToolUse` (older `<= 1.5.24` processes treat `{}` as deny); no `SessionEnd`, `PostCompact`, or subagent hooks; PRs created via `gh pr create` must be registered manually; emits `{}` when `brot` is absent | None (runs when enabled; `agy plugin enable brot` if disabled) |
 
 ---
@@ -154,15 +154,18 @@ muse plugins install brot@bitrot-sanitation-skill
 muse plugins approve brot
 ```
 
-**OpenCode** *(requires OpenCode 2.3.0+; if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's absolute path)*:
+**OpenCode** *(requires OpenCode 2.3.0+; `opencode plugin add` verified on `v2.5.1`; OpenCode v2.5.1 discovers skills in both `~/.agents/skills` and `~/.config/opencode/skills`)*:
 
 ```sh
+opencode plugin add 'github:smorinlabs/bitrot-sanitation-skill#main::path:plugins/brot/opencode'
+
 CLONE_DIR="$PWD/bitrot-sanitation-skill"
 git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
-mkdir -p ~/.config/opencode/plugins ~/.config/opencode/skills
-ln -s "$CLONE_DIR/plugins/brot/opencode/brot.js" ~/.config/opencode/plugins/brot.js
+mkdir -p ~/.config/opencode/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 ```
+
+*(For a local checkout without `opencode plugin add`, symlink the plugin package directory into `~/.config/opencode/plugins/brot` instead; see [`docs/installation.md#opencode`](docs/installation.md#opencode).)*
 
 **Antigravity** *(requires **Antigravity `>= 1.5.32`** for `v0.2.0+` hooks; if already cloned, skip `git clone` and set `CLONE_DIR` to the existing clone's path; repo also ships `.agents/plugins.json` for workspace discovery)*:
 
@@ -178,7 +181,7 @@ agy plugin install "$CLONE_DIR/plugins/brot"
 
 Wire only the hook definitions from `plugins/brot/` into your harness, skipping `skills/brot`:
 
-- **OpenCode:** symlink only [`plugins/brot/opencode/brot.js`](plugins/brot/opencode/brot.js) into `~/.config/opencode/plugins/brot.js`.
+- **OpenCode:** run `opencode plugin add 'github:smorinlabs/bitrot-sanitation-skill#main::path:plugins/brot/opencode'` (or symlink [`plugins/brot/opencode`](plugins/brot/opencode) into `~/.config/opencode/plugins/brot`).
 - **Claude Code / Codex / Antigravity:** merge [`plugins/brot/hooks/hooks.json`](plugins/brot/hooks/hooks.json), [`plugins/brot/hooks/codex-hooks.json`](plugins/brot/hooks/codex-hooks.json), or [`plugins/brot/hooks.json`](plugins/brot/hooks.json) into your harness's hooks config *(Antigravity `v0.2.0+` hooks require Antigravity `>= 1.5.32`)*.
 - **Muse:** install a local plugin containing only `capabilities.hooks` from [`plugins/brot/.muse-plugin/plugin.json`](plugins/brot/.muse-plugin/plugin.json), then run `muse plugins approve brot`.
 
@@ -196,7 +199,7 @@ git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
 Then symlink into the skills directory your harness reads:
 
 ```sh
-# Shared Agent Skills dir (Antigravity, Codex, Muse, and tools reading ~/.agents/skills)
+# Shared Agent Skills dir (Antigravity, Codex, Muse, OpenCode v2.5.1+, and tools reading ~/.agents/skills)
 mkdir -p ~/.agents/skills
 ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.agents/skills/brot
 ```
@@ -232,7 +235,7 @@ Upgrading the **`brot` CLI binary alone** requires **zero** hook re-approval on 
 | **Claude Code** | `claude plugin uninstall brot@bitrot-sanitation-skill` | `claude plugin marketplace update bitrot-sanitation-skill && claude plugin update brot@bitrot-sanitation-skill` |
 | **Codex** | `codex plugin remove brot@bitrot-sanitation-skill` | `codex plugin marketplace upgrade bitrot-sanitation-skill && codex plugin add brot@bitrot-sanitation-skill`, then re-trust in `/hooks` |
 | **Muse** | `muse plugins remove brot` | `muse plugins marketplace update bitrot-sanitation-skill && muse plugins remove brot && muse plugins install brot@bitrot-sanitation-skill && muse plugins approve brot` |
-| **OpenCode** | Remove both symlinks in `~/.config/opencode/` | `git -C "$CLONE_DIR" pull` |
+| **OpenCode** | `opencode plugin remove brot-opencode` (or remove `~/.config/opencode/plugins/brot` symlink) and remove `~/.config/opencode/skills/brot` | `opencode plugin update brot-opencode` and `git -C "$CLONE_DIR" pull` |
 | **Antigravity** | `agy plugin uninstall brot` | `git -C "$CLONE_DIR" pull && agy plugin install "$CLONE_DIR/plugins/brot"` *(requires Antigravity `>= 1.5.32`; restart older `<= 1.5.24` sessions)* |
 
 For **Mode B (Hooks only)** and **Mode C (Skill only)** upgrade/uninstall steps—and full Codex/Muse hash-invalidation notes—see **[`docs/installation.md`](docs/installation.md)**. *(Do not use the Mode A Muse marketplace command on a Mode B local hooks-only bundle unless you intend to switch to Hooks + Skill.)*
