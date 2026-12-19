@@ -496,7 +496,7 @@ test("tools/result trims huge write/shell payloads, skips untracked/remote tools
   }
 });
 
-test("stalled brot subprocess fails open after finite deadline", async () => {
+test("stalled brot subprocess fails open after finite deadline (including SIGTERM-ignoring child)", async () => {
   const dir = makeTmp("stalled-brot");
   const binDir = join(dir, "bin");
   const pidFile = join(dir, "stalled.pid");
@@ -506,6 +506,7 @@ test("stalled brot subprocess fails open after finite deadline", async () => {
     script,
     `#!/usr/bin/env node
 import { writeFileSync } from "node:fs";
+process.on("SIGTERM", () => {});
 writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 setInterval(() => {}, 60_000);
 `,

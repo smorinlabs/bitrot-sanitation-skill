@@ -18,6 +18,7 @@ const MAX_OUTPUT_CHARS = 65_536;
 const HEAD_OUTPUT_CHARS = Math.floor((MAX_OUTPUT_CHARS - 1) / 2);
 const TAIL_OUTPUT_CHARS = MAX_OUTPUT_CHARS - 1 - HEAD_OUTPUT_CHARS;
 const HOOK_TIMEOUT_MS = 2000;
+const KILL_GRACE_MS = 250;
 const MAX_MAP_ENTRIES = 256;
 const SESSION_FORMAT_VERSION = 4;
 
@@ -242,11 +243,26 @@ function brot(event, payload, wait) {
   }
   return new Promise((resolve) => {
     let settled = false;
+    let exited = false;
     let timer;
+    let killTimer;
+    const clearTimers = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      if (killTimer !== undefined) {
+        clearTimeout(killTimer);
+        killTimer = undefined;
+      }
+    };
     const finish = (value) => {
       if (settled) return;
       settled = true;
-      if (timer !== undefined) clearTimeout(timer);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
       resolve(value);
     };
     try {
@@ -256,20 +272,39 @@ function brot(event, payload, wait) {
       });
       timer = setTimeout(() => {
         try {
-          p.kill();
+          p.kill("SIGTERM");
         } catch {}
+        if (!exited) {
+          killTimer = setTimeout(() => {
+            if (exited) return;
+            try {
+              p.kill("SIGKILL");
+            } catch {}
+          }, KILL_GRACE_MS);
+          killTimer.unref?.();
+        }
         finish("");
       }, HOOK_TIMEOUT_MS);
       timer.unref?.();
       let out = "";
-      p.on("error", () => finish(""));
+      p.on("error", () => {
+        exited = true;
+        clearTimers();
+        finish("");
+      });
       if (wait && p.stdout) p.stdout.on("data", (d) => (out += d));
-      p.on("close", () => finish(wait ? out : ""));
+      p.on("close", () => {
+        exited = true;
+        clearTimers();
+        finish(wait ? out : "");
+      });
       if (p.stdin) {
         p.stdin.on("error", () => {});
         p.stdin.end(input);
       }
     } catch {
+      exited = true;
+      clearTimers();
       finish(""); // brot missing or failed: never break the session (DG-01)
     }
   });
