@@ -59,6 +59,56 @@ reality still wins and `brot` records `close.bypass = true` +
 `brot object list --unverified-close`). Claimed `cleaning` objects are left
 intact for the active clean or `brot doctor --fix` claim recovery.
 
+### Reconciliation and SLA reporting (`brot reconcile`, `[reconcile]`)
+
+`brot reconcile` synchronizes registry state to reality in three passes. By
+default it covers the calling session's scope (or the whole machine when no
+session is set, or with `--all`). Use `--dry-run` (read-only; never creates or
+migrates SQLite) to preview before applying writes, and `--local-only` or
+`--network` to override `[reconcile] network` for one run:
+
+1. **One-shot close verification (`--verify-only`):** Checks `unverified`
+   remote/PR/local hook closes. Manual runs check all eligible `unverified`
+   rows in scope immediately; background runs apply `[reconcile] verify-after`
+   (`1m`) and `verify-window` (`24h`). Confirmed closes are stamped `verified`
+   forever (`action = reconcile-verify`); false closes (still open) clear
+   `close` metadata, re-derive status via the standard state machine (preserving
+   `keep`, re-applying current open blockers as `blocked`, restoring `ready` or
+   `active`, and restoring `needs_validation` — inspect `restored_status` in the
+   report), and log `action = reconcile-reopen` (`false_close = true`).
+   Inconclusive/offline probes stay `unverified` and can be retried later.
+   `custom` and `cloud` objects are skipped by automated verification; verify
+   them explicitly by hand.
+2. **Stale-open reconciliation (`--open-only`):** Checks outstanding objects
+   (`active`, `ready`, `blocked`, `keep`). Manual runs check all matching open
+   items in scope; background runs follow split cadences (`local-interval = "6h"`
+   vs user/system-only `network = true` with `network-interval = "24h"`), shared
+   under `max-network-checks = 50`. Vanished local/remote items become `gone`
+   and merged/closed PRs become `cleaned` (`action = reconcile`, recording
+   `close.bypass = true` if `keep` or open blockers were bypassed); `custom`
+   objects and cloud `--check-command` programs are never run by `reconcile`.
+3. **Configurable SLA queries (`--older-than <dur>`, `--past-sla`):** Evaluates
+   `[reconcile] sla` (`14d` default) and optional `[reconcile.sla-by-type]`
+   overrides (`file`, `directory`, `worktree`, `branch`, `remote-branch`, `pr`,
+   `cloud`, `custom`; project configs may tighten SLAs shorter only, `BROT203`
+   on loosening or runner/network overrides). On `brot reconcile`, `--older-than`
+   filters both Pass 2 open-object reconciliation and the Pass 3 age report,
+   while `--past-sla` filters only the Pass 3 report (neither restricts Pass 1);
+   use `brot reconcile --dry-run` or `brot object list --older-than` / `--past-sla`
+   for reporting-only queries. Note that completing eligible CLI commands
+   (including `brot object list`) can opportunistically trigger detached
+   background reconcile (`[reconcile] mode = "background"`, default) or
+   auto-purge (`[delete] auto-purge = "background"`) — or emit one `stderr`
+   reminder under `mode = "notify"` when stderr is a TTY (or
+   `notify-when-non-tty = true`, suppressed by `-q`); set `mode = "off"` /
+   `auto-purge = "off"` in user config to suppress background jobs. `brot doctor`
+   also surfaces a machine-wide read-only `reconcile` summary without extra
+   network calls.
+
+> For an `unverified` PR or remote-branch hook close (`close.verified = "unverified"`),
+> use `brot reconcile --verify-only` instead of `brot object mark-cleaned` so
+> verification and bypass metadata are preserved.
+
 ## The sequence
 
 1. **Plan.** Run `brot object clean <obj> --dry-run` (or
