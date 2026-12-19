@@ -120,7 +120,6 @@ function waitWithTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
       resolve();
     };
     const timer = setTimeout(finish, ms);
-    if (typeof timer.unref === "function") timer.unref();
     void promise.then(finish, finish);
   });
 }
