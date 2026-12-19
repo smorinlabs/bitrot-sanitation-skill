@@ -33,8 +33,8 @@ brot blocker resolve <blk> --note "user reviewed the output on <date>"
 
 `brot blocker list` lists unresolved blockers in scope, agent blockers first.
 At session start the hook shows blockers that cleared since the session last
-looked, and the session's open agent blockers. After context compaction
-(`post-compact` on Claude Code, Codex, Muse, and OpenCode), the hook re-injects
-bounded tracked objects, newly cleared blockers, and all open blockers (agent
-blockers first, then checked) from stored rows without starting a background
-refresh.
+looked, and the session's open agent blockers. After context compaction (`post-compact` on Claude Code, Codex, Muse, and
+OpenCode; `SessionStart` with `source: "compact"` on Borg One), the hook
+re-injects bounded tracked objects, newly cleared blockers, and all open
+blockers (agent blockers first, then checked) from stored rows without starting
+a background refresh.
