@@ -367,6 +367,7 @@ def test_parser_self_checks():
         "name: brot\n"
         "metadata:\n"
         "  brot-stub: 1\n"
+        "  quoted-int: \"1\"\n"
         "  unquoted-bool: true\n"
         "  quoted-bool: \"true\"\n"
         "  unquoted-float: 1.5\n"
@@ -376,11 +377,15 @@ def test_parser_self_checks():
         "---\n"
     )
     meta_t = (typed_scalars or {}).get("metadata", {})
-    if meta_t.get("brot-stub") == "1" or meta_t.get("brot-stub") != 1:
-        fail("YAML frontmatter parser treated unquoted integer `brot-stub: 1` as string '1'")
-    if meta_t.get("unquoted-bool") is not True or meta_t.get("quoted-bool") != "true":
+    if (
+        type(meta_t.get("brot-stub")) is not int
+        or meta_t.get("brot-stub") != 1
+        or meta_t.get("quoted-int") != "1"
+    ):
+        fail("YAML frontmatter parser failed quoted vs unquoted integer distinction")
+    if type(meta_t.get("unquoted-bool")) is not bool or meta_t.get("unquoted-bool") is not True or meta_t.get("quoted-bool") != "true":
         fail("YAML frontmatter parser failed quoted vs unquoted bool distinction")
-    if meta_t.get("unquoted-float") != 1.5 or meta_t.get("quoted-float") != "1.5":
+    if type(meta_t.get("unquoted-float")) is not float or meta_t.get("unquoted-float") != 1.5 or meta_t.get("quoted-float") != "1.5":
         fail("YAML frontmatter parser failed quoted vs unquoted float distinction")
     if "unquoted-null" not in meta_t or meta_t["unquoted-null"] is not None or meta_t.get("quoted-null") != "null":
         fail("YAML frontmatter parser failed quoted vs unquoted null distinction")
