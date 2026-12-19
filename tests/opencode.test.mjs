@@ -1272,3 +1272,100 @@ test("M3/L2/NEW-M1/NEW-M2: write pre-stat absolute dir precedence, cross-dir dis
     fsMod.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("NEW-M2/L2: multi-instance disposal isolates ownership, avoids duplicate shutdowns, and drops late in-flight context", async () => {
+  const fsMod = await import("node:fs");
+  const osMod = await import("node:os");
+  const pathMod = await import("node:path");
+  const p = await freshPlugin("multi-instance-isolation");
+  const tmp = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), "brot-oc-multi-"));
+  const dirA = pathMod.join(tmp, "a");
+  const dirB = pathMod.join(tmp, "b");
+  fsMod.mkdirSync(dirA);
+  fsMod.mkdirSync(dirB);
+
+  const savedSpawn = globalThis.Bun.spawn;
+  try {
+    // Instance A initialized in dirA starts sA in dirB; Instance B initialized in dirB starts sB in dirB.
+    const ctxA = fakeCtx([], { directory: dirA });
+    const ctxB = fakeCtx([], { directory: dirB });
+    const disposeA = await p.setup(ctxA);
+    const disposeB = await p.setup(ctxB);
+
+    await ctxA.hooks["tool.execute.after"]({
+      sessionID: "sA",
+      tool: "shell",
+      directory: dirB,
+      input: { command: "echo a" },
+    });
+    await ctxB.hooks["tool.execute.after"]({
+      sessionID: "sB",
+      tool: "shell",
+      directory: dirB,
+      input: { command: "echo b" },
+    });
+
+    // Disposing Instance B must shut down ONLY sB, leaving Instance A's sA active.
+    calls.length = 0;
+    await disposeB();
+    const bShutdowns = calls.filter((c) => c.argv[3] === "location-shutdown");
+    assert.deepEqual(
+      bShutdowns.map((c) => c.payload.sessionID),
+      ["sB"],
+      `disposeB must only shut down sB, got ${JSON.stringify(bShutdowns)}`,
+    );
+
+    // Disposing Instance A must shut down ONLY sA (exactly once; never re-sending sB).
+    calls.length = 0;
+    await disposeA();
+    const aShutdowns = calls.filter((c) => c.argv[3] === "location-shutdown");
+    assert.deepEqual(
+      aShutdowns.map((c) => c.payload.sessionID),
+      ["sA"],
+      `disposeA must only shut down sA, got ${JSON.stringify(aShutdowns)}`,
+    );
+
+    // L2: An in-flight async post-compact resolving AFTER dispose() must NOT re-queue pendingContext.
+    let releaseSlow;
+    const slowGate = new Promise((r) => {
+      releaseSlow = r;
+    });
+    globalThis.Bun.spawn = (argv, opts) => {
+      if (argv[3] === "post-compact") {
+        return {
+          stdin: { write() {}, end() {} },
+          stdout: new ReadableStream({
+            async start(controller) {
+              await slowGate;
+              controller.enqueue(new TextEncoder().encode('{"context":"late ghost context"}\n'));
+              controller.close();
+            },
+          }),
+          exited: slowGate.then(() => 0),
+        };
+      }
+      return savedSpawn(argv, opts);
+    };
+
+    const ctxC = fakeCtx(
+      [{ type: "session.compaction.ended", data: { sessionID: "late-ses" } }],
+      { directory: dirA },
+    );
+    const disposeC = await p.setup(ctxC);
+    await tick();
+    // Dispose BEFORE slow post-compact finishes, then let it resolve.
+    await disposeC();
+    releaseSlow();
+    await tick();
+    const lateCtx = { sessionID: "late-ses", system: [] };
+    ctxC.hooks["session.context"](lateCtx);
+    assert.equal(
+      lateCtx.system.length,
+      0,
+      "in-flight async reply after dispose() must not re-populate pendingContext",
+    );
+  } finally {
+    globalThis.Bun.spawn = savedSpawn;
+    fsMod.rmSync(tmp, { recursive: true, force: true });
+  }
+});

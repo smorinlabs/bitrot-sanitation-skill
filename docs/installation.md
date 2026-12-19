@@ -12,10 +12,10 @@ Choose the integration mode that fits your workflow (mode letters match [`bitrot
 
 > **CLI direct setup alternative (`brot 0.11+`):** If you prefer not to install via a marketplace plugin (or use OpenCode/Antigravity without cloning this repository), preview and install directly from the CLI:
 > - `brot skill install --dry-run` — preview what would be installed across all detected harnesses (unqualified `brot skill install` targets every detected harness).
-> - `brot skill install --harness opencode` — target a single harness (accepts `claude-code`, `codex`, `muse`, `opencode`, `antigravity`, `borg1`).
+> - `brot skill install --harness opencode` — target a single harness (accepts `claude-code`, `codex`, `muse`, `opencode`, `antigravity`, `borg1`, `pi`).
 > - `brot skill install --skill-only` — install only the thin `SKILL.md` stubs (Mode C equivalent, no hooks).
 >
-> `brot skill status` detects installed plugins, Mode C symlinks, and existing hooks, and `brot skill install` skips plugin-managed harnesses and preserves Mode C symlinks and plugin-owned files (`brot-managed-by: "plugin"`). On Muse, `brot skill install` hands hook installation off to the native Muse plugin commands below; on Borg One, it leaves `~/.borg1/config.toml` untouched.
+> `brot skill status` detects installed plugins, Mode C symlinks, and existing hooks, and `brot skill install` skips plugin-managed harnesses and preserves Mode C symlinks and plugin-owned files (`brot-managed-by: "plugin"`). On Muse, `brot skill install` hands hook installation off to the native Muse plugin commands below; on Borg One it leaves `~/.borg1/config.toml` untouched, and on Pi it leaves extensions to `pi install` / `~/.pi/agent/extensions/`.
 >
 > **Switching modes:** `brot skill uninstall` removes exact CLI-installed stubs (`brot-managed-by: "cli"`), CLI-owned OpenCode files (`// brot-managed: v1`), and recognized canonical JSON hook handlers (regardless of whether those canonical handlers were originally installed by `brot skill install` or manually merged via Mode B), while preserving unrelated settings, modified handlers, marketplace plugins, Mode C symlinks, manual `brot.js` copies, and disabled Antigravity preferences (`"enabled": false`). Always preview with `brot skill uninstall --dry-run` before switching modes, and remove any overlapping manual symlinks or plugin installs separately so hooks do not fire twice.
 
@@ -228,7 +228,7 @@ Wire only the hook definitions for your harness:
   ln -s "$CLONE_DIR/plugins/brot/opencode" ~/.config/opencode/plugins/brot
   ```
   - *Upgrade / Uninstall:* `opencode plugin update brot-opencode` / `opencode plugin remove brot-opencode` (or `git -C "$CLONE_DIR" pull` / remove `~/.config/opencode/plugins/brot` for symlinked installs).
-- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support (post-`0.10.0`, e.g. from the `feat/pi-harness-support` branch until a `brot` release includes it; `brot <= 0.10.0` silently ignores `brot hook pi` even though it passes `compat.toml`'s current range). Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
+- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support (`brot >=0.11.0` / post-`0.10.0`; `brot <= 0.10.0` is outside `compat.toml`'s `>=0.11.0, <0.12.0` range and silently ignores `brot hook pi`). Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
   ```sh
   CLONE_DIR="$PWD/bitrot-sanitation-skill"
   git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"

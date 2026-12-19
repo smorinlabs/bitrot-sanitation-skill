@@ -4,19 +4,21 @@
    - plugins/brot/skills/brot/SKILL.md is a thin stub (<= 25 lines) with valid
      nested YAML frontmatter containing top-level `name: brot`, non-empty
      action-scoped `description` (>= 200 chars, carving `session-loose-ends`),
-     and nested `metadata.brot-stub: "1"` + `metadata.brot-managed-by: "plugin"`.
+     and DIRECT children under `metadata:` (`brot-stub: "1"` and
+     `brot-managed-by: "plugin"` — rejecting deeper nested mappings).
    - Verifies exact plugin origin comment, full `brot object clean` + cloud
-     approval + `mark-cleaned` invariant, `brot skill view -o table`,
-     `../../compat.toml` mismatch reporting, and failure fallback withholding
-     cleanup / `--force-agent` / `brot quarantine purge` without any dry-run
-     exception.
+     approval + `mark-cleaned` invariant, missing-`brot` install URL and
+     no-substitute-registry rule, `brot skill view -o table`, `../../compat.toml`
+     mismatch reporting, and failure fallback withholding cleanup /
+     `--force-agent` / `brot quarantine purge` without any dry-run exception.
    - plugins/brot/skills/brot/references/ does not exist (canonical topics live
      inside the `brot` binary).
    - plugins/brot/opencode/brot.js does NOT carry the `// brot-managed: v1`
      CLI-only header (so manual copies are never treated as CLI-owned).
    - plugins/brot/compat.toml parses strictly (via `tomllib` on Python 3.11+ or
-     strict fallback on Python 3.9) and declares `>=0.11.0, <0.12.0` with full
-     SemVer 2.0.0 prerelease precedence (`0.11.0-rc.1 < 0.11.0`).
+     strict ASCII-whitespace fallback on Python 3.9) and declares
+     `>=0.11.0, <0.12.0` with strict SemVer 2.0.0 grammar and prerelease
+     precedence (`0.11.0-rc.1 < 0.11.0`).
 
 2. Live CLI parity check (runs when BROT_BIN is set, or when `brot` on PATH
    satisfies compat.toml and advertises `cli-skill-guide` and `skill-setup`;
@@ -33,7 +35,8 @@
    - Runs `brot skill view -o table`, `brot skill list -o name`, and every
      `brot skill view <topic> -o table` WITH `BROT_OUTPUT=name` in env to prove
      `-o table` overrides `BROT_OUTPUT=name`, overview routes every topic with
-     `-o table`, and every topic renders a unique `# ` heading + substantive body.
+     `-o table`, and every topic renders its expected H1 heading and distinctive
+     topic body content.
 """
 import json
 import os
@@ -75,15 +78,18 @@ CLI_BOOTSTRAP_BLOCK = (
     "prints. Require actual loaded guide content before running cleanup,\n"
     "`--force-agent`, or `brot quarantine purge`.\n"
 )
-EXPECTED_TOPICS = [
-    "registration",
-    "blockers",
-    "cleanup",
-    "degraded-modes",
-    "end-report",
-    "rules",
-    "cloud",
+
+# Expected canonical topics, exact H1 headings, and distinctive body markers (M4).
+EXPECTED_TOPIC_SPECS = [
+    ("registration", "# Registration and status", "needs_validation"),
+    ("blockers", "# Blockers", "brot blocker add"),
+    ("cleanup", "# Cleanup, policy, auto-close, reconcile, refusals, and restore", "brot object clean"),
+    ("degraded-modes", "# Degraded modes and hook diagnostics", "registration_list"),
+    ("end-report", "# End-of-session report", "brot object adopt"),
+    ("rules", "# Hook capture, close, guard, and parse rules", "brot rule explain"),
+    ("cloud", "# Cloud resources", "--delete-command"),
 ]
+EXPECTED_TOPICS = [slug for slug, _, _ in EXPECTED_TOPIC_SPECS]
 
 failures = []
 
@@ -93,46 +99,77 @@ def fail(msg):
     print("FAIL", msg)
 
 
-def unquote_yaml_scalar(val):
-    val = val.strip()
-    if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-        return val[1:-1]
-    return val
+def parse_yaml_scalar(raw):
+    """Parse a YAML string scalar (stripping unquoted trailing `# comment`)."""
+    val = raw.strip()
+    if not val:
+        return None
+    if val[0] == '"':
+        m = re.match(r'^"((?:[^"\\]|\\.)*)"(?:[ \t]*(?:#.*)?)?$', val)
+        return m.group(1) if m else None
+    if val[0] == "'":
+        m = re.match(r"^'((?:[^']|'')*)'(?:[ \t]*(?:#.*)?)?$", val)
+        return m.group(1).replace("''", "'") if m else None
+    # Unquoted scalar: strip `# comment` preceded by whitespace.
+    val = re.sub(r"[ \t]+#.*$", "", val).strip()
+    return val if val else None
 
 
 def parse_frontmatter(text):
-    """Parse closed YAML frontmatter preserving top-level vs nested `metadata:` hierarchy (M4)."""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
+    """Parse closed YAML frontmatter with exact indentation-stack nesting (M4).
+
+    Builds a real nested dict so deeper sub-mappings (e.g. `metadata: { other:
+    { brot-stub: "1" } }`) are NEVER flattened into `metadata`.
+    """
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines = lines[:-1]
+    if not lines or lines[0].rstrip("\r") != "---":
         return None
-    top = {}
-    nested = {}
-    current_section = None
-    for line in lines[1:]:
-        if line.strip() == "---":
-            return {"top": top, "nested": nested}
-        if not line.strip() or line.lstrip().startswith("#"):
+    root = {}
+    # Stack of (indent_level, dict_ref); indent_level -1 is the virtual root.
+    stack = [(-1, root)]
+    for raw_line in lines[1:]:
+        line = raw_line.rstrip("\r")
+        if line == "---":
+            return root
+        if not line.strip() or line.lstrip(" ").startswith("#"):
             continue
+        if "\t" in line[: len(line) - len(line.lstrip(" \t"))]:
+            return None  # YAML forbids tabs in indentation
         indent = len(line) - len(line.lstrip(" "))
-        if indent == 0:
-            m = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", line)
-            if not m:
-                return None
-            key, rest = m.group(1), m.group(2).strip()
-            if rest == "":
-                current_section = key
-                nested.setdefault(key, {})
-            else:
-                current_section = None
-                top[key] = unquote_yaml_scalar(rest)
+        stripped = line[indent:]
+        m = re.match(r"^([A-Za-z0-9_-]+):(?:[ \t]*(.*))?$", stripped)
+        if not m:
+            return None
+        key, rest = m.group(1), (m.group(2) or "").strip()
+        # Pop back to the parent mapping strictly less indented than `indent`.
+        while len(stack) > 1 and stack[-1][0] >= indent:
+            stack.pop()
+        if indent > 0 and stack[-1][0] == -1:
+            return None  # indented line with no parent mapping
+        parent = stack[-1][1]
+        if key in parent:
+            return None  # duplicate YAML key
+        if rest == "" or rest.startswith("#"):
+            child = {}
+            parent[key] = child
+            stack.append((indent, child))
         else:
-            if current_section is None:
+            scalar = parse_yaml_scalar(rest)
+            if scalar is None:
                 return None
-            m = re.match(r"^\s+([A-Za-z0-9_-]+):\s*(.+)$", line)
-            if not m:
-                return None
-            nested[current_section][m.group(1)] = unquote_yaml_scalar(m.group(2))
+            parent[key] = scalar
     return None  # unclosed frontmatter
+
+
+# Strict SemVer 2.0.0 grammar: no leading zeroes on numeric core or numeric
+# prerelease identifiers, and non-empty dot-separated build metadata.
+SEMVER_RE = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?"
+    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+)
 
 
 class SemVer:
@@ -146,10 +183,7 @@ class SemVer:
 
     @classmethod
     def parse(cls, version_str):
-        m = re.match(
-            r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$",
-            version_str.strip(),
-        )
+        m = SEMVER_RE.match(version_str.strip())
         if not m:
             return None
         pre = ()
@@ -198,16 +232,27 @@ class SemVer:
         return isinstance(other, SemVer) and self._cmp(other) == 0
 
 
+TOML_COMMENT_OR_BLANK_RE = re.compile(r"^[ \t]*(?:#[^\x00-\x08\x0a-\x1f\x7f]*)?$")
+TOML_ASSIGN_RE = re.compile(
+    r'^[ \t]*([A-Za-z0-9_-]+)[ \t]*=[ \t]*"([^"\\\x00-\x08\x0a-\x1f\x7f]*)"[ \t]*(?:#[^\x00-\x08\x0a-\x1f\x7f]*)?$'
+)
+
+
 def parse_toml_strict_fallback(raw):
-    """Strict minimal TOML parser for Python <3.11 rejecting malformed/unexpected syntax (M4)."""
+    """Strict minimal TOML parser for Python <3.11 restricting whitespace to ASCII space/tab (M4)."""
+    if "\r" in raw:
+        lines = raw.replace("\r\n", "\n").split("\n")
+        if any("\r" in ln for ln in lines):
+            return None  # bare CR is invalid TOML
+    else:
+        lines = raw.split("\n")
     data = {}
-    for line in raw.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+    for line in lines:
+        if TOML_COMMENT_OR_BLANK_RE.match(line):
             continue
-        m = re.match(r'^([A-Za-z0-9_-]+)\s*=\s*"([^"\\]*)"\s*(?:#.*)?$', stripped)
+        m = TOML_ASSIGN_RE.match(line)
         if not m:
-            return None  # reject any malformed or unsupported syntax
+            return None  # reject any malformed, non-ASCII-whitespace, or unsupported syntax
         if m.group(1) in data:
             return None  # reject duplicate keys
         data[m.group(1)] = m.group(2)
@@ -231,7 +276,7 @@ def parse_compat_range():
     bounds = []
     for part in spec.split(","):
         part = part.strip()
-        m = re.match(r"^(>=|>|<=|<|==)\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$", part)
+        m = re.match(r"^(>=|>|<=|<|==)[ \t]*(\S+)$", part)
         if not m:
             return spec, None, None
         bound = SemVer.parse(m.group(2))
@@ -256,8 +301,8 @@ def version_satisfies(ver, bounds):
     return True
 
 
-def test_semver_and_toml_self_checks():
-    """Verify M2 prerelease precedence and M4 fallback TOML strictness directly."""
+def test_parser_self_checks():
+    """Verify M2 SemVer grammar/precedence and M4 YAML/TOML strictness directly."""
     before = len(failures)
     _, bounds, _ = parse_compat_range()
     if bounds:
@@ -269,11 +314,21 @@ def test_semver_and_toml_self_checks():
             fail("semver bug: 0.12.0 must NOT satisfy >=0.11.0, <0.12.0")
         if not version_satisfies(SemVer.parse("0.11.9-alpha.1"), bounds):
             fail("semver bug: 0.11.9-alpha.1 must satisfy >=0.11.0, <0.12.0")
+    for bad_ver in ("01.11.0", "0.11.0-01", "0.11.0+", "0.11.0+a..b"):
+        if SemVer.parse(bad_ver) is not None:
+            fail(f"semver parser accepted invalid version {bad_ver!r}")
     if parse_toml_strict_fallback('brot = ">=0.11.0, <0.12.0"\ngarbage !!!\n') is not None:
         fail("fallback TOML parser accepted malformed trailing syntax")
+    if parse_toml_strict_fallback('brot\u00a0=\u00a0">=0.11.0, <0.12.0"\n') is not None:
+        fail("fallback TOML parser accepted non-breaking space whitespace")
     if parse_toml_strict_fallback('brot = "1"\nbrot = "2"\n') is not None:
         fail("fallback TOML parser accepted duplicate keys")
-    print("ok   semver/toml checks" if len(failures) == before else "done semver/toml checks")
+    nested_tricky = parse_frontmatter(
+        "---\nname: brot\nmetadata:\n  other: # group\n    brot-stub: \"1\"\n    brot-managed-by: \"plugin\"\n---\n"
+    )
+    if nested_tricky is None or "brot-stub" in nested_tricky.get("metadata", {}):
+        fail("YAML frontmatter parser flattened deeper nested metadata.other into metadata")
+    print("ok   parser self-checks" if len(failures) == before else "done parser self-checks")
 
 
 def test_thin_stub_contract():
@@ -290,15 +345,14 @@ def test_thin_stub_contract():
     if fm is None:
         fail("SKILL.md missing valid closed YAML frontmatter (`---` ... `---`)")
     else:
-        top = fm["top"]
-        meta = fm["nested"].get("metadata")
-        if top.get("name") != "brot":
-            fail(f"SKILL.md frontmatter name must be 'brot', got {top.get('name')!r}")
-        desc = top.get("description") or ""
-        if len(desc) < 200 or "session-loose-ends" not in desc:
-            fail(f"SKILL.md frontmatter description missing or incomplete (len={len(desc)})")
-        if "brot-stub" in top or "brot-managed-by" in top:
+        if fm.get("name") != "brot":
+            fail(f"SKILL.md frontmatter name must be 'brot', got {fm.get('name')!r}")
+        desc = fm.get("description")
+        if not isinstance(desc, str) or len(desc) < 200 or "session-loose-ends" not in desc:
+            fail(f"SKILL.md frontmatter description missing or incomplete (got {type(desc).__name__})")
+        if "brot-stub" in fm or "brot-managed-by" in fm:
             fail("SKILL.md ownership fields must live nested under `metadata:`, not top-level")
+        meta = fm.get("metadata")
         if not isinstance(meta, dict):
             fail("SKILL.md frontmatter missing nested `metadata:` mapping")
         else:
@@ -316,7 +370,7 @@ def test_thin_stub_contract():
     if CLI_ORIGIN_COMMENT in text:
         fail("SKILL.md must NOT contain CLI origin comment")
 
-    # Full safety invariant, mismatch reporting, and failure fallback checks (H2, M1, M4).
+    # Full safety invariant, missing-binary guidance, mismatch reporting, and failure fallback (H2, M1, M4).
     required_phrases = [
         "NEVER RAW-DELETE A TRACKED OBJECT.",
         "Use `brot object clean`",
@@ -328,6 +382,10 @@ def test_thin_stub_contract():
         "report installed version, required",
         "missing capabilities",
         "Require actual loaded guide content before",
+        "If `brot` is missing, tell the user to install it from",
+        "smorinlabs/bitrot-sanitation",
+        "stop registering (never keep a substitute",
+        "registry in notes)",
         "withhold cleanup,",
         "`--force-agent`, and `brot quarantine purge` until actual guidance loads.",
     ]
@@ -540,8 +598,7 @@ def test_cli_template_parity():
         if list_p.returncode != 0 or slugs != EXPECTED_TOPICS:
             fail(f"brot skill list -o name mismatch: got {slugs!r}, expected {EXPECTED_TOPICS!r}")
 
-        seen_headings = set()
-        for slug in EXPECTED_TOPICS:
+        for slug, expected_h1, expected_marker in EXPECTED_TOPIC_SPECS:
             route = f"`brot skill view {slug} -o table`"
             if route not in view_p.stdout:
                 fail(f"overview missing explicit -o table routing link: {route}")
@@ -556,23 +613,26 @@ def test_cli_template_parity():
                 fail(f"brot skill view {slug} -o table failed: rc={tp.returncode}")
                 continue
             body_lines = [ln for ln in tp.stdout.splitlines() if ln.strip()]
-            if not body_lines or not body_lines[0].startswith("# "):
-                fail(f"brot skill view {slug} -o table missing H1 heading")
+            if not body_lines or body_lines[0] != expected_h1:
+                fail(
+                    f"brot skill view {slug} -o table H1 mismatch: "
+                    f"got {body_lines[0] if body_lines else None!r}, expected {expected_h1!r}"
+                )
                 continue
-            heading = body_lines[0]
-            if heading in seen_headings:
-                fail(f"brot skill view {slug} -o table duplicated heading {heading!r}")
-            seen_headings.add(heading)
             non_heading = [ln for ln in body_lines[1:] if not ln.startswith("#")]
             if len(non_heading) < 8:
                 fail(
                     f"brot skill view {slug} -o table lacks substantive body "
                     f"(only {len(non_heading)} non-heading lines)"
                 )
+            if expected_marker not in tp.stdout:
+                fail(
+                    f"brot skill view {slug} -o table missing distinctive topic content {expected_marker!r}"
+                )
 
     print("ok   cli parity" if len(failures) == before else "done cli parity")
 
 
-for t in (test_semver_and_toml_self_checks, test_thin_stub_contract, test_cli_template_parity):
+for t in (test_parser_self_checks, test_thin_stub_contract, test_cli_template_parity):
     t()
 sys.exit(1 if failures else 0)
