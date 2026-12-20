@@ -1,6 +1,9 @@
 # Supported brot versions (DS-03). The only place this range is written.
-# Floor 0.11.0 covers P32: the built-in progressive-disclosure agent guide
+# Floor 0.12.0 covers P40: the A/B-tested stub description that
+# `brot skill install` writes byte-for-byte (tests/parity.py) and the
+# `run 'brot object validate <id>'` hint on local-merge `clean` refusals.
+# It keeps P32's built-in progressive-disclosure agent guide
 # (`brot skill view`, `brot skill list`; capability `cli-skill-guide`) and
 # plugin-aware direct setup (`brot skill status|install|uninstall`; `skill-setup`).
 # Older binaries degrade via the `--help` fallback in the thin SKILL.md stub.
-brot = ">=0.11.0, <0.12.0"
+brot = ">=0.12.0, <0.13.0"

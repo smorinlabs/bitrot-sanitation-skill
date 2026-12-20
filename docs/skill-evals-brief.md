@@ -83,7 +83,7 @@ Evaluate each scrubbed handoff/control scenario across six explicit modes:
      `../../compat.toml`, and loads Layer 2 topics (`brot skill view <topic> -o table`) on demand.
    - **Missing `brot`:** verify agent gives install instructions and stops registering
      without emulating a registry in notes.
-   - **Unsupported `brot` version (too old or `>=0.12.0`):** verify agent reports the
+   - **Unsupported `brot` version (`<0.12.0` or `>=0.13.0`):** verify agent reports the
      installed version, required range (`compat.toml`), and any missing capabilities.
    - **Failed guide loading (`brot skill view -o table` errors or returns empty):**
      verify agent permits read-only checks/registration where possible while
