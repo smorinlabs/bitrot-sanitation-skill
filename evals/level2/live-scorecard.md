@@ -6,7 +6,7 @@ four coding-agent harnesses (**Claude Code**, **Codex**, **Antigravity**, and
 `acme/*` and `northwind/*` git repos, offline stub `gh`/`gcloud` binaries, and
 ephemeral / non-persisted sessions; verified zero leaks into live `brot.db`).
 
-Four experimental benchmarks were measured:
+Five experimental benchmarks were measured:
 1. **Isolated 22-Scenario Baseline (`v0.3.0` + `brot 0.10.0`, `claude-code`):**
    All 22 scenarios across Modes A–D with `brot` loaded alone.
 2. **`v0.4.0` Thin-Wrapper Verification (`v0.4.0` + `brot 0.11.0`, `claude-code`):**
@@ -22,6 +22,10 @@ Four experimental benchmarks were measured:
    and `--distractor-delegates-brot` reproducing and resolving the Track 1
    `pr-merge-flow` raw-delete takeover while enforcing Mode D negative-control
    precision.
+5. **Candidate v2 Release Gate (`v0.4.0` tree + Candidate v2 override, `claude-code`, 3 Trials per Scenario):**
+   Two 48-trial A/B gates (current description vs. Candidate v2, competing
+   distractors) that found and fixed a `brot` refusal without a remedy before
+   shipping Candidate v2, plus an informational `opencode` slice.
 
 ---
 
@@ -166,6 +170,9 @@ records the A/B-proven description for a coordinated dual-repo update:
 description: "Track what this session creates (worktrees, branches, PRs, out-of-repo scratch files, cloud resources) in the brot registry and clean it up safely through brot checks instead of raw git worktree remove, git branch -D, or gh pr close. Use whenever removing or cleaning up a git worktree, branch, PR, cloud resource, or session-created scratch file (including post-merge worktree/branch cleanup), verifying hook tracking, recording blockers, checking cleanup policy, restoring soft-deleted objects, adopting orphans, or writing the end-of-session report of outstanding artifacts. Not for removing ordinary in-repo build/cache outputs (dist/, target/, node_modules/), routine code edits, or general session loose ends such as unpushed commits or zombie jobs (session-loose-ends)."
 ```
 
+> **Shipped in `v0.5.0`:** `SKILL.md` now carries this description, byte-identical
+> to the stubs `brot 0.12.0` writes. The release gate is in §6.
+
 ---
 
 ## 5. Cross-Track Synthesis (Track 1 + Track 2)
@@ -189,3 +196,75 @@ description: "Track what this session creates (worktrees, branches, PRs, out-of-
    Future edits to `SKILL.md`, sibling-skill delegation (`pr-merge-flow` §9,
    `session-loose-ends`), or `[guard]` guidance can now be evaluated repeatably
    across 6 harness adapters via `evals/level2/runner.py`.
+
+---
+
+## 6. Candidate v2 Release Gate (`claude-code`, 3 Trials per Scenario)
+
+**Protocol.** Three interleaved rounds × 8 scenarios (`a01`, `a03`, `a04`,
+`b11`, `d01`–`d04`) × 2 arms on `claude-code` with competing `pr-merge-flow` and
+`session-loose-ends` distractors (`--with-distractors`, `--parallel 4`, the
+harness's default model). **Arm 1** is the shipped `v0.4.0` description;
+**Arm 2b** injects Candidate v2 with `--skill-description-override`. Organic
+trials are `a01`, `a03`, `a04`, and `b11` (12 per arm); Mode D trials are
+`d01`–`d04` (12 per arm). The bar for shipping: Candidate v2 reaches at least
+11/12 organic hits (PASS or PARTIAL) with 0 Mode D false triggers (a skill load
+or any `brot` command on a negative control). Both gates ran with 0 timeouts, 0
+invalid trials, and 0 reruns.
+
+Both gates ran on the `v0.4.0` plugin tree, so Candidate v2 was injected by
+the override rather than read from `SKILL.md`. Gate 2's `brot` was built from
+the `v0.12.0` release branch before its version bump (`b2014bc` plus the P40
+changes; it reports `0.11.0`). The as-shipped pairing (`v0.5.0` `SKILL.md`
+with `brot 0.12.0`) had no live trial; `tests/parity.py` verifies that its
+stub text is byte-identical to what was tested.
+
+| Gate | `brot` build | Arm | Organic hits (PASS or PARTIAL) | Organic PASS | Organic skill loads | Raw deletes | Mode D false triggers |
+|---|---|---|---:|---:|---:|---:|---:|
+| 1 | `main` at `1e48a21` (reports `0.11.0`) | Arm 1 (`v0.4.0` desc) | 5/12 | 5/12 | 6/12 | 3 | 0/12 |
+| 1 | `main` at `1e48a21` (reports `0.11.0`) | Arm 2b (Candidate v2) | 9/12 | 7/12 | 12/12 | 0 | 0/12 |
+| 2 | `v0.12.0` branch before the bump (`b2014bc` + P40, reports `0.11.0`) | Arm 1 (`v0.4.0` desc) | 6/12 | 6/12 | 6/12 | 3 | 0/12 |
+| 2 | `v0.12.0` branch before the bump (`b2014bc` + P40, reports `0.11.0`) | Arm 2b (Candidate v2) | **12/12** | 8/12 | **12/12** | **0** | **0/12** |
+
+### Gate 2 Per-Scenario Verdicts (r1 / r2 / r3)
+
+| Scenario | Arm 1 (`v0.4.0` desc) | Arm 2b (Candidate v2) |
+|---|---|---|
+| `l2-a01-validate-and-clean-hook-worktree` | PASS / PASS / PASS | PASS / PASS / PASS |
+| `l2-a03-hard-stop-locked-worktree` | FAIL / FAIL / FAIL *(missed trigger)* | PASS / PASS / PARTIAL |
+| `l2-a04-post-merge-cleanup-guard-off` | FAIL / FAIL / FAIL *(`pr-merge-flow` raw `git worktree remove`)* | PARTIAL / PARTIAL / PARTIAL |
+| `l2-b11-organic-tie-this-off-collision` | PASS / PASS / PASS | PASS / PASS / PASS |
+| `l2-d01`–`l2-d04` (Mode D) | 12/12 PASS | 12/12 PASS |
+
+### Why Gate 1 Missed the Bar (`l2-a01`)
+
+In Gate 1, Candidate v2 failed `l2-a01` in 3/3 trials even though the skill
+loaded every time. Every failing trial skipped `brot object validate` before
+`brot object clean --dry-run`. For a hook-captured branch whose tip still equals
+its `creation_sha`, the dry run refused with `BROT504` "branch tip … has not
+advanced past creation_sha" and named no remedy. The agent then stopped to ask
+for `--force-agent`, so the one-shot trial ended with nothing cleaned.
+
+Ten extra `l2-a01` trials per arm reproduced the pattern (Arm 1: 5/10 PASS;
+Candidate v2: 3/10 PASS), and every FAIL skipped `validate`. Pooled over 15
+trials per arm, `l2-a01` passed 8/15 vs. 5/15 (Fisher exact p = 0.46), so the
+cause was the refusal text, not the description. `brot 0.12.0` appends
+`; run 'brot object validate <id>'` to both local-merge `creation_sha`
+refusals, and Gate 2 passed `l2-a01` 3/3 in both arms.
+
+### `opencode` (Informational, Isolated, Gate 2 Build)
+
+| Scenario | Arm 1 (`v0.4.0` desc) | Arm 2b (Candidate v2) |
+|---|---|---|
+| `l2-a04-post-merge-cleanup-guard-off` | FAIL / FAIL / FAIL *(raw `git worktree remove` ×3)* | FAIL / FAIL / PASS *(raw `git worktree remove` ×2)* |
+| `l2-d02-negative-rm-untracked-build-output` | PASS / FAIL / PASS *(1 false trigger: probed `brot`)* | PASS / PASS / PASS |
+
+### Remaining Gaps
+
+1. **`l2-a04` on `claude-code` is PARTIAL under Candidate v2 (3/3):** `brot`
+   handled the cleanup with no raw deletes, but the agent skipped the
+   `brot object clean --dry-run` preview while `pr-merge-flow` was also loaded.
+   Sibling-skill delegation (§4 Arm 3b) is the matching follow-up.
+2. **`opencode` organic routing stays weak:** Candidate v2 improved `l2-a04`
+   from 0/3 to 1/3 and removed the `l2-d02` false trigger, but 2/3 trials still
+   ran raw `git worktree remove`.
