@@ -1,5 +1,23 @@
 # Release notes
 
+## v0.5.0 (2026-12-20)
+
+**Requires `brot` `>=0.12.0, <0.13.0`.** Hook definitions are unchanged on every harness since `v0.4.0` (`plugins/brot/hooks/`, `plugins/brot/hooks.json`, and the Muse manifest's hooks are byte-identical).
+
+### Changed
+- **A/B-tested `SKILL.md` description (Candidate v2):** `plugins/brot/skills/brot/SKILL.md` adds explicit cleanup triggers (worktree, branch, PR, cloud resource, session-created scratch file, post-merge cleanup) and the raw commands it replaces (`git worktree remove`, `git branch -D`, `gh pr close`), and excludes ordinary in-repo build/cache outputs (`dist/`, `target/`, `node_modules/`). The stub stays byte-identical to the one `brot 0.12.0` writes with `brot skill install`. On `claude-code` with competing `pr-merge-flow` / `session-loose-ends` skills (3 trials per scenario), organic hits (PASS or PARTIAL) rose from 6/12 to 12/12 (PASS alone: 6/12 to 8/12), raw deletes fell from 3 to 0, and Mode D false triggers stayed at 0/12 (`evals/level2/live-scorecard.md` §6).
+- **Supported `brot` range (`DS-03`):** raised `plugins/brot/compat.toml` to `>=0.12.0, <0.13.0`. `brot 0.12.0` ships the same stub description and names `brot object validate <id>` when `brot object clean` refuses a local-only merge whose branch has not advanced past its `creation_sha`.
+- **Parity tests (`tests/parity.py`):** the compat contract and SemVer self-checks now pin `>=0.12.0, <0.13.0`.
+
+### Added
+- **Level 2 skill eval suite (PR #34):** `evals/level2/` 4-mode scenarios (22), a 6-harness live runner with sandboxed `BROT_DB`/`XDG_*`, offline grader, and the scrubbed live scorecard (§1–§5), wired into `just test`.
+- **Release-gate scorecard (`evals/level2/live-scorecard.md` §6):** two 48-trial `claude-code` A/B gates, the `l2-a01` root cause (a `BROT504` refusal without a remedy, fixed in `brot 0.12.0`), an informational `opencode` slice, and the remaining `l2-a04` dry-run gap.
+
+### CI
+- **Muse PR review (PR #33):** switched the Muse CI model to `muse-ember-1.1`, raised its max-turns budget, and removed the legacy `opencode.json` config.
+
+> **Re-approval required for this plugin upgrade (DS-05):** this release changes files inside `plugins/brot/` (`skills/brot/SKILL.md`, `compat.toml`, and the plugin manifests' version), so Codex and Muse require re-trusting / re-approving on upgrade.
+
 ## v0.4.0 (2026-12-19)
 
 **Requires `brot` `>=0.11.0, <0.12.0`.** **Hooks changed since `v0.3.0` (`DS-05`):** Claude Code and Codex hooks add `EnterWorktree`/`ExitWorktree`/`apply_patch`/MCP matchers (PR #25, PR #28); new harnesses Borg One (`borg1`), Pi (`pi`), and DeepSeek Harness (`dsh`) are added.
