@@ -257,7 +257,7 @@ Wire only the hook definitions for your harness:
   ln -s "$CLONE_DIR/plugins/brot/opencode" ~/.config/opencode/plugins/brot
   ```
   - *Upgrade / Uninstall:* `opencode plugin update brot-opencode` / `opencode plugin remove brot-opencode` (or `git -C "$CLONE_DIR" pull` / remove `~/.config/opencode/plugins/brot` for symlinked installs).
-- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support (`brot >=0.11.0` / post-`0.10.0`; `brot <= 0.10.0` is outside `compat.toml`'s `>=0.12.0, <0.13.0` range and silently ignores `brot hook pi`). Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
+- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support, which landed in `0.11.0` (`brot <= 0.10.0` silently ignores `brot hook pi`); this plugin release also requires `compat.toml`'s `>=0.12.0, <0.13.0`. Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
   ```sh
   CLONE_DIR="$PWD/bitrot-sanitation-skill"
   git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
