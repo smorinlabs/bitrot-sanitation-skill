@@ -17,6 +17,7 @@ test:
     status=0
     python3 -I tests/hooks.py || status=1
     python3 -I tests/parity.py || status=1
+    python3 -I tests/level2_evals.py || status=1
     node --test tests/opencode.test.mjs || status=1
     node --test tests/pi.test.mjs || status=1
     node --test tests/deepseek-harness.test.mjs || status=1
