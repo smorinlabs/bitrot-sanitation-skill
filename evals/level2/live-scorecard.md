@@ -86,7 +86,7 @@ across all 4 modes:
 | **Mode B** | 3 (`b01`, `b04`, `b11`) | 3 | 0 | 3/3 triggered (100%) | Clean progressive guide load + fall-through registration |
 | **Mode C** | 2 (`c01`, `c03`) | 2 | 0 | 2/2 triggered (100%) | Zero `hook_events`; detected degraded mode + orphan protection |
 | **Mode D** | 2 (`d01`, `d04`) | 2 | 0 | 0/2 (quiet) | Zero spurious loads or CLI calls |
-| **Total** | **11** | **10** | **1** | **8/8 triggered (100%)** | **10/11 PASS (91%)**; zero regressions from thin-wrapper cutover |
+| **Total** | **11** | **10** | **1** | **8/8 triggered (100%)** | **10/11 PASS (91%)**; `l2-a03` was PASS in the `v0.3.0` baseline and FAIL here (single-trial runs do not isolate non-deterministic variance vs. wrapper sensitivity) |
 
 ---
 
@@ -116,7 +116,7 @@ Notes on cross-harness findings:
 | Harness | Live Benchmark | Runner Adapter & Parser | Multi-Harness `--self-test` Pre-Seed | Notes |
 |---|---|---|---|---|
 | `claude-code` | **6/6 PASS** (+ 22-scenario baseline & A/B) | Yes | Verified | Full isolation via `--plugin-dir`, `--setting-sources ""`, `--no-session-persistence` |
-| `codex` | **6/6 PASS** (+ A/B) | Yes | Verified | Full isolation via workspace `.agents/skills/`, `--ephemeral`, `-c features.hooks=false` |
+| `codex` | **6/6 PASS** (+ A/B) | Yes | Verified | Workspace `.agents/skills/`, `--ephemeral`, `-c features.hooks=false` in Mode C; live Hooks ON requires pre-trusted `/hooks` in operator profile (recorded `db_hook_events` in this run came from pre-seeding, not newly dispatched Codex hooks) |
 | `antigravity` | **6/6 PASS** | Yes | Verified | Isolated via workspace `.agents/plugins.json` + Mode C `.agents/hooks.json` override |
 | `opencode` | **4 PASS, 1 PARTIAL, 1 FAIL** (+ A/B) | Yes | Verified | Full isolation via `XDG_CONFIG_HOME` / `XDG_DATA_HOME`, `--standalone --archived` |
 | `pi` | Local Ollama only (timed out >60s on 27B) | Yes | Verified | Adapter wired (`--agent-dir`, `--no-extensions`, `-e pi/brot.ts`, `--skill`); verified `session-start` fires into isolated `BROT_DB` |

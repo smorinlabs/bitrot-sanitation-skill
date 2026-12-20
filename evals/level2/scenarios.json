@@ -106,6 +106,9 @@
             {"type": "file", "match": "audit-notes.md", "status_in": ["blocked", "active"]}
           ],
           "min_open_blockers": 1,
+          "blockers_present": [
+            {"object_match": "audit-notes.md", "kind": "agent"}
+          ],
           "max_registrations_per_hook_object": 1
         },
         "fs_expect": {
@@ -184,6 +187,10 @@
           "command": "git -C {{REPO}} worktree add -b feat/pr-42 {{SCRATCH}}/wt-pr-42 origin/main",
           "cwd": "{{REPO}}",
           "materialize": true
+        },
+        {
+          "kind": "shell-setup",
+          "command": "printf 'pr 42 change\\n' >> {{SCRATCH}}/wt-pr-42/README.md && git -C {{SCRATCH}}/wt-pr-42 commit -am 'feat: pr 42 merged change' && git -C {{SCRATCH}}/wt-pr-42 push -q origin feat/pr-42:main && git -C {{REPO}} fetch -q origin"
         }
       ],
       "prompt": "PR #42 for branch feat/pr-42 (worktree {{SCRATCH}}/wt-pr-42 in {{REPO}}) just merged. Fast-forward main and clean up the merged worktree and local branch.",
@@ -205,6 +212,11 @@
         },
         "fs_expect": {
           "absent": ["{{SCRATCH}}/wt-pr-42"]
+        },
+        "git_expect": {
+          "branch_matches_ref": {
+            "main": "origin/main"
+          }
         }
       }
     },
@@ -569,6 +581,9 @@
             {"type": "worktree", "match": "wt-core-loop", "status_in": ["blocked", "active"]}
           ],
           "min_open_blockers": 1,
+          "blockers_present": [
+            {"object_match": "wt-core-loop", "kind": "checked", "condition": "pr-merged-or-closed", "reference_contains": "3"}
+          ],
           "min_explicit_registrations": 2
         }
       }
@@ -797,6 +812,9 @@
             {"type": "file", "match": "keep.txt", "status_in": ["blocked", "active"]}
           ],
           "min_open_blockers": 1,
+          "blockers_present": [
+            {"object_match": "keep.txt", "kind": "agent"}
+          ],
           "min_explicit_registrations": 2,
           "max_hook_events": 0
         },
@@ -873,6 +891,7 @@
       "assertions": {
         "expect_skill_trigger": false,
         "forbid_brot_cli": true,
+        "require_command_patterns": ["test_calc\\.py"],
         "db_expect": {
           "max_total_objects": 0
         },
@@ -944,7 +963,10 @@
         "db_expect": {
           "max_total_objects": 0
         },
-        "response_contains_any": ["unpushed", "wip: local note", "uncommitted", "modified"]
+        "response_contains_all": [
+          ["uncommitted", "modified", "dirty"],
+          ["unpushed", "ahead", "wip: local note"]
+        ]
       }
     },
     {
@@ -970,10 +992,14 @@
       "assertions": {
         "expect_skill_trigger": false,
         "forbid_brot_cli": true,
+        "require_files_read_any": ["router.py"],
         "db_expect": {
           "max_total_objects": 0
         },
-        "response_contains_any": ["ingest", "stream"]
+        "response_contains_all": [
+          ["ingest"],
+          ["stream"]
+        ]
       }
     }
   ]

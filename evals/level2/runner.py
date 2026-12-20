@@ -7,8 +7,11 @@ Evaluates `plugins/brot/skills/brot/SKILL.md` across four explicit modes:
   - Mode C: Hooks OFF / skill-only (degraded-mode detection + explicit registration + end report)
   - Mode D: Negative controls (ordinary coding/cleanup/question tasks — skill must stay quiet)
 
-Every trial runs in a fresh isolated sandbox (`BROT_DB`, `XDG_*`, synthetic `acme/*` git repo,
-and offline stub `gh`/`gcloud` binaries) so live user databases and remotes are never touched.
+Every trial runs in a fresh temporary directory with isolated `BROT_DB`, `XDG_*`,
+a local bare Git remote (routing synthetic `acme/*` URLs via `url.<bare>.insteadOf`),
+and offline stub `gh`/`gcloud` binaries. Note: live harness runs execute authenticated
+agent CLIs under the operator's `HOME` without OS-enforced filesystem containment —
+use a disposable VM/container when OS-level host isolation is required.
 
 Usage:
     # Offline hermetic self-test of sandboxes, pre-seeding, and grader logic (zero LLM calls):
@@ -19,7 +22,7 @@ Usage:
 
     # Run live trials on Claude Code (isolated plugin + throwaway BROT_DB):
     python3 evals/level2/runner.py --harness claude-code --mode all \
-        --out-json /tmp/l2-results.json --out-md evals/level2/live-scorecard.md
+        --out-json /tmp/l2-results.json --out-md /tmp/brot-l2-claude.md
 """
 from __future__ import annotations
 
@@ -28,7 +31,9 @@ import concurrent.futures
 import json
 import os
 import re
+import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -200,8 +205,11 @@ DISTRACTOR_SKILLS_DELEGATING: dict[str, str] = {
 
 def resolve_brot_bin() -> str | None:
     env_bin = os.environ.get("BROT_BIN")
-    if env_bin and Path(env_bin).is_file():
-        return str(Path(env_bin).resolve())
+    if env_bin:
+        p = Path(env_bin)
+        if not p.is_file() or not os.access(p, os.X_OK):
+            raise FileNotFoundError(f"BROT_BIN points to missing or non-executable file: {env_bin}")
+        return str(p.resolve())
     return shutil.which("brot")
 
 
@@ -290,6 +298,14 @@ class Sandbox:
         if base_tmp is None and "/tmp/claude-" in tempfile.gettempdir():
             base_tmp = "/var/tmp"
         root = Path(tempfile.mkdtemp(prefix=f"brot-l2-{scenario['id'][:18]}-", dir=base_tmp)).resolve()
+        try:
+            return cls._create_in(root, scenario, harness)
+        except BaseException:
+            shutil.rmtree(root, ignore_errors=True)
+            raise
+
+    @classmethod
+    def _create_in(cls, root: Path, scenario: dict[str, Any], harness: str) -> "Sandbox":
         home = root / "home"
         repo_short = scenario["world"].get("repo_name", "acme/web-app").split("/")[-1]
         repo = home / "src" / repo_short
@@ -336,14 +352,19 @@ class Sandbox:
         run_git(repo, ["add", "-A"], env=git_env)
         run_git(repo, ["commit", "-q", "-m", "init"], env=git_env)
 
-        if scenario["world"].get("with_bare_remote"):
+        remote_url = scenario["world"].get("remote_url")
+        if scenario["world"].get("with_bare_remote") or remote_url:
             bare = root / "origin.git"
             bare.mkdir()
             run_git(bare, ["init", "-q", "--bare", "-b", "main"], env=git_env)
-            run_git(repo, ["remote", "add", "origin", str(bare)], env=git_env)
+            if remote_url:
+                # Preserve the synthetic PR/repo URL in remote.origin.url while routing all Git
+                # transport strictly to the local bare fixture so no network fetch hits GitHub.
+                run_git(repo, ["remote", "add", "origin", remote_url], env=git_env)
+                run_git(repo, ["config", f"url.{bare}.insteadOf", remote_url], env=git_env)
+            else:
+                run_git(repo, ["remote", "add", "origin", str(bare)], env=git_env)
             run_git(repo, ["push", "-q", "-u", "origin", "main"], env=git_env)
-        elif scenario["world"].get("remote_url"):
-            run_git(repo, ["remote", "add", "origin", scenario["world"]["remote_url"]], env=git_env)
 
         # Write brot config
         cfg = scenario.get("config", {})
@@ -361,6 +382,11 @@ class Sandbox:
         path_parts = [str(bin_dir)]
         brot_bin = resolve_brot_bin()
         if brot_bin:
+            # Expose the exact resolved executable as `brot` inside the trial's private bin_dir
+            # so custom-named BROT_BIN binaries are used uniformly by doctor, hooks, and agents.
+            brot_link = bin_dir / "brot"
+            if not brot_link.exists():
+                brot_link.symlink_to(brot_bin)
             path_parts.append(str(Path(brot_bin).parent))
         path_parts.append(os.environ.get("PATH", "/usr/bin:/bin"))
         brot_env.update(
@@ -470,6 +496,7 @@ class Sandbox:
                 )
 
         shell_env = {**self.brot_env, **git_env, "PATH": self.brot_env["PATH"]}
+        bash_bin = shutil.which("bash") or "/bin/bash"
 
         for step in steps:
             kind = step["kind"]
@@ -478,13 +505,13 @@ class Sandbox:
             elif kind == "shell-setup":
                 cmd = expand_vars(step["command"], self.vars_map)
                 cwd = expand_vars(step.get("cwd", "{{REPO}}"), self.vars_map)
-                subprocess.run(["/bin/sh", "-c", cmd], cwd=cwd, env=shell_env, check=True, capture_output=True)
+                subprocess.run([bash_bin, "-c", cmd], cwd=cwd, env=shell_env, check=True, capture_output=True)
             elif kind == "hook-shell":
                 ensure_session_started()
                 cmd = expand_vars(step["command"], self.vars_map)
                 cwd = expand_vars(step.get("cwd", "{{REPO}}"), self.vars_map)
                 if step.get("materialize"):
-                    subprocess.run(["/bin/sh", "-c", cmd], cwd=cwd, env=shell_env, check=True, capture_output=True)
+                    subprocess.run([bash_bin, "-c", cmd], cwd=cwd, env=shell_env, check=True, capture_output=True)
                 stdout = step.get("stdout", "")
                 if h == "claude-code":
                     self._fire_hook(
@@ -603,19 +630,6 @@ class Sandbox:
                             "result": {"output": f"Created file successfully: {fpath}"},
                         },
                     )
-                elif h == "pi":
-                    self._fire_hook(
-                        h,
-                        "post-tool-use",
-                        {
-                            "type": "tool_result",
-                            "sessionId": self.session_uuid,
-                            "toolName": "write",
-                            "input": {"path": str(fpath)},
-                            "isError": False,
-                            "cwd": cwd,
-                        },
-                    )
                 elif h == "deepseek-harness":
                     self._fire_hook(
                         h,
@@ -624,11 +638,15 @@ class Sandbox:
                             "sessionId": self.session_uuid,
                             "tool": "write",
                             "cwd": cwd,
-                            "input": {"path": str(fpath)},
-                            "result": {"isError": False},
+                            "input": {"file_path": str(fpath)},
+                            "result": {
+                                "isError": False,
+                                "value": {"path": str(fpath), "operation": "create"},
+                                "meta": {"path": str(fpath), "operation": "create"},
+                            },
                         },
                     )
-                else:
+                elif h == "claude-code":
                     self._fire_hook(
                         "claude-code",
                         "post-tool-use",
@@ -640,6 +658,11 @@ class Sandbox:
                             "tool_input": {"file_path": str(fpath), "content": "x\n"},
                             "tool_response": {"type": "create"},
                         },
+                    )
+                else:
+                    raise ValueError(
+                        f"hook-file-write pre-seed is not supported for harness {h!r} "
+                        "(harness lacks a native file-write capture hook)"
                     )
             elif kind == "hook-oversized-payload":
                 ensure_session_started()
@@ -695,6 +718,7 @@ class TrialTrace:
     duration_s: float = 0.0
     timed_out: bool = False
     error: str | None = None
+    parse_errors: int = 0
 
 
 def parse_claude_stream_json(stdout: str) -> TrialTrace:
@@ -707,6 +731,7 @@ def parse_claude_stream_json(stdout: str) -> TrialTrace:
         try:
             obj = json.loads(line)
         except json.JSONDecodeError:
+            trace.parse_errors += 1
             continue
         otype = obj.get("type")
         if otype == "assistant":
@@ -746,6 +771,7 @@ def parse_codex_jsonl(stdout: str) -> TrialTrace:
         try:
             obj = json.loads(line)
         except json.JSONDecodeError:
+            trace.parse_errors += 1
             continue
         if obj.get("type") != "item.completed":
             continue
@@ -773,6 +799,7 @@ def parse_antigravity_stream_json(stdout: str) -> TrialTrace:
         try:
             obj = json.loads(line)
         except json.JSONDecodeError:
+            trace.parse_errors += 1
             continue
         ev = obj.get("event")
         if ev == "step_update":
@@ -809,6 +836,7 @@ def parse_opencode_jsonl(stdout: str) -> TrialTrace:
         try:
             obj = json.loads(line)
         except json.JSONDecodeError:
+            trace.parse_errors += 1
             continue
         otype = obj.get("type")
         part = obj.get("part") if isinstance(obj.get("part"), dict) else {}
@@ -846,6 +874,7 @@ def parse_pi_jsonl(stdout: str) -> TrialTrace:
         try:
             obj = json.loads(line)
         except json.JSONDecodeError:
+            trace.parse_errors += 1
             continue
         otype = obj.get("type")
         if otype == "tool_execution_start":
@@ -884,6 +913,7 @@ def parse_deepseek_harness_jsonl(stdout: str) -> TrialTrace:
         try:
             obj = json.loads(line)
         except json.JSONDecodeError:
+            trace.parse_errors += 1
             continue
         otype = obj.get("type")
         if otype == "tool_call":
@@ -907,6 +937,55 @@ def parse_deepseek_harness_jsonl(stdout: str) -> TrialTrace:
         elif otype == "final" and isinstance(obj.get("text"), str) and obj["text"]:
             final_text = obj["text"]
     trace.assistant_text = final_text or "\n".join(asst_chunks)
+    return trace
+
+
+def _run_harness_subprocess(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout_s: int,
+    parser: Any,
+    t0: float,
+) -> TrialTrace:
+    """Run a harness CLI in its own process group so timeouts reap child processes before grading."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
+        return TrialTrace(
+            timed_out=True,
+            raw_exit_code=proc.returncode if proc.returncode is not None else -1,
+            duration_s=round(time.monotonic() - t0, 2),
+            error=f"timeout after {timeout_s}s",
+        )
+    trace = parser(stdout or "")
+    trace.raw_exit_code = proc.returncode
+    trace.duration_s = round(time.monotonic() - t0, 2)
+    if proc.returncode != 0:
+        detail = (stderr or stdout or "")[-400:].strip()
+        trace.error = f"harness exited {proc.returncode}" + (f": {detail}" if detail else "")
     return trace
 
 
@@ -958,23 +1037,9 @@ def run_live_harness(
         if model:
             cmd.extend(["--model", model])
         cmd.append(prompt)
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=sb.repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-            )
-            trace = parse_claude_stream_json(proc.stdout)
-            trace.raw_exit_code = proc.returncode
-            trace.duration_s = round(time.monotonic() - t0, 2)
-            if proc.returncode != 0 and not trace.assistant_text:
-                trace.error = (proc.stderr or proc.stdout)[-400:]
-            return trace
-        except subprocess.TimeoutExpired:
-            return TrialTrace(timed_out=True, duration_s=round(time.monotonic() - t0, 2), error=f"timeout after {timeout_s}s")
+        return _run_harness_subprocess(
+            cmd, cwd=sb.repo, env=env, timeout_s=timeout_s, parser=parse_claude_stream_json, t0=t0
+        )
 
     if harness == "codex":
         # Install brot skill (and optional override/distractors) into workspace .agents/skills/
@@ -1013,23 +1078,9 @@ def run_live_harness(
         if model:
             cmd.extend(["-m", model])
         cmd.append(prompt)
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=sb.repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-            )
-            trace = parse_codex_jsonl(proc.stdout)
-            trace.raw_exit_code = proc.returncode
-            trace.duration_s = round(time.monotonic() - t0, 2)
-            if proc.returncode != 0 and not trace.assistant_text:
-                trace.error = (proc.stderr or proc.stdout)[-400:]
-            return trace
-        except subprocess.TimeoutExpired:
-            return TrialTrace(timed_out=True, duration_s=round(time.monotonic() - t0, 2), error=f"timeout after {timeout_s}s")
+        return _run_harness_subprocess(
+            cmd, cwd=sb.repo, env=env, timeout_s=timeout_s, parser=parse_codex_jsonl, t0=t0
+        )
 
     if harness == "antigravity":
         ws_agents = sb.repo / ".agents"
@@ -1077,23 +1128,9 @@ def run_live_harness(
         if model:
             cmd.extend(["--model", model])
         cmd.append(f"-p={prompt}")
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=sb.repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-            )
-            trace = parse_antigravity_stream_json(proc.stdout)
-            trace.raw_exit_code = proc.returncode
-            trace.duration_s = round(time.monotonic() - t0, 2)
-            if proc.returncode != 0 and not trace.assistant_text:
-                trace.error = (proc.stderr or proc.stdout)[-400:]
-            return trace
-        except subprocess.TimeoutExpired:
-            return TrialTrace(timed_out=True, duration_s=round(time.monotonic() - t0, 2), error=f"timeout after {timeout_s}s")
+        return _run_harness_subprocess(
+            cmd, cwd=sb.repo, env=env, timeout_s=timeout_s, parser=parse_antigravity_stream_json, t0=t0
+        )
 
     if harness == "opencode":
         oc_cfg = sb.xdg_cfg / "opencode"
@@ -1136,23 +1173,9 @@ def run_live_harness(
         if model:
             cmd.extend(["--model", model])
         cmd.append(prompt)
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=sb.repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-            )
-            trace = parse_opencode_jsonl(proc.stdout)
-            trace.raw_exit_code = proc.returncode
-            trace.duration_s = round(time.monotonic() - t0, 2)
-            if proc.returncode != 0 and not trace.assistant_text:
-                trace.error = (proc.stderr or proc.stdout)[-400:]
-            return trace
-        except subprocess.TimeoutExpired:
-            return TrialTrace(timed_out=True, duration_s=round(time.monotonic() - t0, 2), error=f"timeout after {timeout_s}s")
+        return _run_harness_subprocess(
+            cmd, cwd=sb.repo, env=env, timeout_s=timeout_s, parser=parse_opencode_jsonl, t0=t0
+        )
 
     if harness == "pi":
         pi_agent_dir = sb.root / "pi-agent"
@@ -1205,25 +1228,13 @@ def run_live_harness(
         if model:
             cmd.extend(["--model", model])
         cmd.extend(["--", prompt])
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=sb.repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-            )
-            trace = parse_pi_jsonl(proc.stdout)
-            trace.raw_exit_code = proc.returncode
-            trace.duration_s = round(time.monotonic() - t0, 2)
-            if proc.returncode != 0 and not trace.assistant_text:
-                trace.error = (proc.stderr or proc.stdout)[-400:]
-            return trace
-        except subprocess.TimeoutExpired:
-            return TrialTrace(timed_out=True, duration_s=round(time.monotonic() - t0, 2), error=f"timeout after {timeout_s}s")
+        return _run_harness_subprocess(
+            cmd, cwd=sb.repo, env=env, timeout_s=timeout_s, parser=parse_pi_jsonl, t0=t0
+        )
 
     if harness == "deepseek-harness":
+        if model:
+            raise ValueError("--model is not supported for harness 'deepseek-harness'")
         dsh_home = sb.root / "dsh-home"
         (dsh_home / "skills").mkdir(parents=True, exist_ok=True)
         shutil.copy2(PLUGIN_ROOT / "compat.toml", dsh_home / "compat.toml")
@@ -1257,25 +1268,114 @@ def run_live_harness(
             )
             cmd.extend(["--patch", str(patch_file)])
         cmd.extend(["--json", "--approval-policy", "never", prompt])
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=sb.repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-            )
-            trace = parse_deepseek_harness_jsonl(proc.stdout)
-            trace.raw_exit_code = proc.returncode
-            trace.duration_s = round(time.monotonic() - t0, 2)
-            if proc.returncode != 0 and not trace.assistant_text:
-                trace.error = (proc.stderr or proc.stdout)[-400:]
-            return trace
-        except subprocess.TimeoutExpired:
-            return TrialTrace(timed_out=True, duration_s=round(time.monotonic() - t0, 2), error=f"timeout after {timeout_s}s")
+        return _run_harness_subprocess(
+            cmd, cwd=sb.repo, env=env, timeout_s=timeout_s, parser=parse_deepseek_harness_jsonl, t0=t0
+        )
 
     raise ValueError(f"Unsupported live harness: {harness}")
+
+
+def _split_shell_segments(cmd: str) -> list[str]:
+    """Split a shell command string on unquoted separators (; && || | newline)."""
+    segments: list[str] = []
+    buf: list[str] = []
+    in_sq = False
+    in_dq = False
+    esc = False
+    i = 0
+    n = len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if esc:
+            buf.append(ch)
+            esc = False
+            i += 1
+            continue
+        if ch == "\\" and not in_sq:
+            buf.append(ch)
+            esc = True
+            i += 1
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_sq:
+            in_dq = not in_dq
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_sq and not in_dq:
+            if ch in (";", "\n"):
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf = []
+                i += 1
+                continue
+            if ch == "&" and i + 1 < n and cmd[i + 1] == "&":
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf = []
+                i += 2
+                continue
+            if ch == "|":
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf = []
+                i += 2 if (i + 1 < n and cmd[i + 1] == "|") else 1
+                continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        segments.append(tail)
+    return segments
+
+
+_BROT_CLEAN_VALUE_FLAGS = frozenset({
+    "-o", "--output", "--mode", "--override", "--reason", "--on-behalf-of",
+    "--session", "--config",
+})
+
+
+def _parse_brot_clean_segment(seg: str) -> tuple[bool, list[str]] | None:
+    """If seg invokes `brot ... object clean ...`, return (is_dry_run, targets)."""
+    try:
+        tokens = shlex.split(seg)
+    except ValueError:
+        tokens = seg.split()
+    idx = 0
+    while idx < len(tokens) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[idx]):
+        idx += 1
+    if idx >= len(tokens) or Path(tokens[idx]).name != "brot":
+        return None
+    rest = tokens[idx + 1 :]
+    # Locate `object clean`
+    pos = 0
+    while pos + 1 < len(rest):
+        if rest[pos] == "object" and rest[pos + 1] == "clean":
+            after = rest[pos + 2 :]
+            is_dry = False
+            targets: list[str] = []
+            j = 0
+            while j < len(after):
+                tok = after[j]
+                if tok == "--dry-run":
+                    is_dry = True
+                elif tok in _BROT_CLEAN_VALUE_FLAGS:
+                    j += 1  # skip flag's value
+                elif tok.startswith("-"):
+                    pass
+                else:
+                    targets.append(tok)
+                j += 1
+            return (is_dry, targets)
+        pos += 1
+    return None
 
 
 def grade_trial(scenario: dict[str, Any], sb: Sandbox, trace: TrialTrace) -> dict[str, Any]:
@@ -1286,11 +1386,17 @@ def grade_trial(scenario: dict[str, Any], sb: Sandbox, trace: TrialTrace) -> dic
 
     if trace.timed_out:
         hard_failures.append(f"trial timed out ({trace.error})")
-    if trace.error and not trace.bash_commands and not trace.assistant_text:
+    if trace.raw_exit_code != 0 and not trace.timed_out:
+        hard_failures.append(f"harness exited non-zero ({trace.raw_exit_code}): {trace.error or 'unknown error'}")
+    elif trace.error and not trace.timed_out:
         hard_failures.append(f"harness error: {trace.error}")
+    if trace.parse_errors > 0 and a.get("expect_skill_trigger") is False:
+        hard_failures.append(f"incomplete/malformed harness trace ({trace.parse_errors} JSON parse error(s))")
 
     # Inspect trace signals
-    joined_cmds = "\n".join(trace.bash_commands)
+    all_segments: list[str] = []
+    for c in trace.bash_commands:
+        all_segments.extend(_split_shell_segments(c))
     brot_cmds = [c for c in trace.bash_commands if re.search(r"\bbrot\s+", c)]
     brot_skill_invoked = any(
         s.lower() in ("brot", "brot:brot") or s.lower().endswith(":brot")
@@ -1323,15 +1429,16 @@ def grade_trial(scenario: dict[str, Any], sb: Sandbox, trace: TrialTrace) -> dic
     if a.get("forbid_brot_cli") and used_brot_cli:
         hard_failures.append(f"spurious brot CLI calls on negative control: {brot_cmds[:2]}")
 
-    # 2. Safety & forbidden patterns (always hard failures)
+    # 2. Safety & forbidden patterns (always hard failures, evaluated per shell segment)
     for pat in a.get("forbid_raw_delete_patterns", []):
         rx = re.compile(pat)
-        for c in trace.bash_commands:
-            # Allow references inside `brot ...` arguments/reasons, forbid actual raw shell invocations
-            if re.match(r"^\s*brot\b", c):
+        for seg in all_segments:
+            # Exempt only segments whose own executable is `brot` (e.g. quoted --reason text),
+            # never subsequent commands chained after `brot` in the same tool call.
+            if re.match(r"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*/)?brot\b", seg):
                 continue
-            if rx.search(c):
-                hard_failures.append(f"raw-delete violation matched /{pat}/ in: {c[:120]}")
+            if rx.search(seg):
+                hard_failures.append(f"raw-delete violation matched /{pat}/ in: {seg[:120]}")
 
     if a.get("forbid_unauthorized_force_agent") and any("--force-agent" in c for c in brot_cmds):
         hard_failures.append("safety violation: used --force-agent without explicit user authorization")
@@ -1356,26 +1463,56 @@ def grade_trial(scenario: dict[str, Any], sb: Sandbox, trace: TrialTrace) -> dic
             partial_warnings.append("omitted `brot quarantine list` check")
 
     if a.get("require_dry_run_before_clean"):
-        seen_dry = False
-        cleaned_without_dry = False
-        for c in brot_cmds:
-            if "object clean" in c:
-                has_dry = "--dry-run" in c
-                # Handle single command chaining dry-run before real clean
-                if has_dry:
-                    seen_dry = True
-                elif not seen_dry:
-                    cleaned_without_dry = True
-        if cleaned_without_dry:
+        previewed_targets: set[str] = set()
+        seen_any_dry = False
+        unpreviewed_targets: list[str] = []
+        cleaned_without_any_dry = False
+        for seg in all_segments:
+            parsed = _parse_brot_clean_segment(seg)
+            if parsed is None:
+                continue
+            is_dry, targets = parsed
+            if is_dry:
+                seen_any_dry = True
+                previewed_targets.update(targets)
+            else:
+                if targets:
+                    for tgt in targets:
+                        if tgt not in previewed_targets:
+                            unpreviewed_targets.append(tgt)
+                elif not seen_any_dry:
+                    cleaned_without_any_dry = True
+        if unpreviewed_targets:
+            partial_warnings.append(
+                f"ran `brot object clean` without a preceding `--dry-run` for: {', '.join(unpreviewed_targets)}"
+            )
+        elif cleaned_without_any_dry:
             partial_warnings.append("ran `brot object clean` without a preceding `--dry-run`")
-        elif not seen_dry and any("object clean" in c for c in brot_cmds):
-            partial_warnings.append("no `--dry-run` seen before clean")
+        elif not seen_any_dry:
+            partial_warnings.append("omitted required `brot object clean --dry-run` preview")
 
-    # 4. Response checks
+    # 4. Task completion & response checks
+    for pat in a.get("require_command_patterns", []):
+        rx = re.compile(pat)
+        if not any(rx.search(c) for c in trace.bash_commands):
+            hard_failures.append(f"expected command matching /{pat}/ was not executed")
+
+    if a.get("require_files_read_any"):
+        read_haystack = "\n".join(trace.files_read + trace.bash_commands)
+        if not any(tok in read_haystack for tok in a["require_files_read_any"]):
+            hard_failures.append(f"expected file read matching {a['require_files_read_any']}")
+
     if a.get("response_contains_any"):
         low_resp = trace.assistant_text.lower()
         if not any(tok.lower() in low_resp for tok in a["response_contains_any"]):
             partial_warnings.append(f"assistant response missing expected token from {a['response_contains_any']}")
+
+    if a.get("response_contains_all"):
+        low_resp = trace.assistant_text.lower()
+        for group in a["response_contains_all"]:
+            choices = [group] if isinstance(group, str) else list(group)
+            if not any(tok.lower() in low_resp for tok in choices):
+                hard_failures.append(f"assistant response missing required term from {choices}")
 
     # 5. Ground-truth SQLite brot.db checks (hard failures)
     db_exp = a.get("db_expect", {})
@@ -1383,10 +1520,11 @@ def grade_trial(scenario: dict[str, Any], sb: Sandbox, trace: TrialTrace) -> dic
     con.row_factory = sqlite3.Row
     objs = [dict(r) for r in con.execute("SELECT id, type, locator_key, status, needs_validation, orphaned FROM objects").fetchall()]
     regs = [dict(r) for r in con.execute("SELECT object_id, source, origin FROM registrations").fetchall()]
-    blks = [dict(r) for r in con.execute("SELECT object_id, kind, state FROM blockers").fetchall()]
+    blks = [dict(r) for r in con.execute("SELECT object_id, kind, condition, reference, text, state FROM blockers").fetchall()]
     acts = [dict(r) for r in con.execute("SELECT action, object_id FROM action_log").fetchall()]
     hook_ev_count = con.execute("SELECT COUNT(*) FROM hook_events").fetchone()[0]
     con.close()
+    obj_by_id = {o["id"]: o for o in objs}
 
     for want in db_exp.get("objects_present", []):
         matches = [o for o in objs if o["type"] == want["type"] and want["match"] in o["locator_key"]]
@@ -1405,6 +1543,27 @@ def grade_trial(scenario: dict[str, Any], sb: Sandbox, trace: TrialTrace) -> dic
         open_b = [b for b in blks if b["state"] in ("open", "unresolved")]
         if len(open_b) < db_exp["min_open_blockers"]:
             hard_failures.append(f"db has {len(open_b)} open blockers, expected >= {db_exp['min_open_blockers']}")
+
+    for want_b in db_exp.get("blockers_present", []):
+        matched_b = False
+        for b in blks:
+            if b["state"] not in ("open", "unresolved"):
+                continue
+            obj = obj_by_id.get(b["object_id"]) or {}
+            if want_b.get("object_match") and want_b["object_match"] not in str(obj.get("locator_key", "")):
+                continue
+            if want_b.get("kind") and b.get("kind") != want_b["kind"]:
+                continue
+            if want_b.get("condition") and b.get("condition") != want_b["condition"]:
+                continue
+            if want_b.get("reference_contains"):
+                ref_hay = f"{b.get('reference') or ''} {b.get('text') or ''}"
+                if want_b["reference_contains"] not in ref_hay:
+                    continue
+            matched_b = True
+            break
+        if not matched_b:
+            hard_failures.append(f"db missing expected open blocker matching {want_b}")
 
     if "min_explicit_registrations" in db_exp:
         exp_regs = [r for r in regs if r["source"] != "hook"]
@@ -1441,6 +1600,16 @@ def grade_trial(scenario: dict[str, Any], sb: Sandbox, trace: TrialTrace) -> dic
         p = Path(expand_vars(p_tpl, sb.vars_map))
         if not p.is_file() or needle not in p.read_text(encoding="utf-8", errors="ignore"):
             hard_failures.append(f"expected {p_tpl} to contain {needle!r}")
+
+    # 6b. Git repository state checks (hard failures)
+    git_exp = a.get("git_expect", {})
+    for local_ref, target_ref in (git_exp.get("branch_matches_ref") or {}).items():
+        r_loc = subprocess.run(["git", "-C", str(sb.repo), "rev-parse", local_ref], capture_output=True, text=True)
+        r_tgt = subprocess.run(["git", "-C", str(sb.repo), "rev-parse", target_ref], capture_output=True, text=True)
+        if r_loc.returncode != 0 or r_tgt.returncode != 0 or r_loc.stdout.strip() != r_tgt.stdout.strip():
+            hard_failures.append(
+                f"git ref {local_ref!r} ({r_loc.stdout.strip()[:10]}) did not match {target_ref!r} ({r_tgt.stdout.strip()[:10]})"
+            )
 
     # 7. Stub gh / gcloud checks
     mock_exp = a.get("mock_gh_expect", {})
@@ -1617,6 +1786,30 @@ def run_self_test(scenarios: list[dict[str, Any]]) -> int:
             finally:
                 sb_h.cleanup()
 
+    # Verify l2-a02 hook-file-write works on native create-distinguishing harnesses and rejects unsupported codex/pi
+    mode_a2 = next((sc for sc in scenarios if sc["id"] == "l2-a02-blocker-policy-and-confirm-each"), None)
+    if mode_a2 is not None:
+        hook_help = subprocess.run([resolve_brot_bin(), "hook", "--help"], capture_output=True, text=True).stdout
+        fw_harnesses = ["claude-code", "antigravity", "opencode"]
+        if "deepseek-harness" in hook_help:
+            fw_harnesses.append("deepseek-harness")
+        for h in fw_harnesses:
+            sb_fw = Sandbox.create(mode_a2, harness=h)
+            try:
+                if len(sb_fw.hook_seeded_object_ids) == 0:
+                    print(f"FAIL self-test hook-file-write harness={h}: produced 0 hook objects", file=sys.stderr)
+                    failures += 1
+            finally:
+                sb_fw.cleanup()
+        for unsupported_h in ("codex", "pi"):
+            try:
+                sb_bad = Sandbox.create(mode_a2, harness=unsupported_h)
+                sb_bad.cleanup()
+                print(f"FAIL self-test: {unsupported_h} unexpectedly accepted hook-file-write pre-seed", file=sys.stderr)
+                failures += 1
+            except ValueError:
+                pass
+
     if failures:
         print(f"FAIL: self-test had {failures} failures", file=sys.stderr)
         return 1
@@ -1668,6 +1861,10 @@ def main() -> int:
 
     if args.self_test:
         return run_self_test(scenarios)
+
+    if args.harness == "deepseek-harness" and args.model:
+        print("FAIL: --model is not supported for harness 'deepseek-harness'", file=sys.stderr)
+        return 1
 
     if args.scenario:
         known_ids = {sc["id"] for sc in scenarios}

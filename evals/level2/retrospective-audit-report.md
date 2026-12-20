@@ -13,8 +13,8 @@ scrubbed to synthetic allow-listed identifiers (`acme/*`, `northwind/*`).
 
 ## 1. Executive Summary
 
-- **2,877** historical transcripts/sessions were inspected across Host A
-  (`1,690`) and Host B (`1,187`).
+- **2,756** historical transcripts/sessions were inspected across Host A
+  (`1,569`) and Host B (`1,187`).
 - **Strict confounder filtering** eliminated **2,753** ineligible sessions
   (including **100%** of Host B's `1,187` sessions, where neither `brot` nor
   the skill was installed, plus `613` pre-install Host A root sessions, `801`
@@ -75,8 +75,8 @@ CLI and an installed `brot` skill. Excluding Host B prevented hundreds of false
 | `codex` | `2026-11-23T03:38:03Z` | 85 | 0 | 47 | 30 *(guardian/no-skill)* | **8** | 0 |
 | `muse` | `2026-11-23T03:38:55Z` | 375 | 0 | 364 | 0 | **11** | 0 |
 | `opencode` | `2026-11-23T03:39:57Z` | 25 | 0 | 20 | 0 | **5** | 0 |
-| `antigravity` | `2026-12-05T06:08:47Z` | 395 | 123 | 58 | 0 | **93** | 14 |
-| **Host A Total** | — | **1,690** | **802** | **613** | **30** | **124** | **288** |
+| `antigravity` | `2026-12-05T06:08:47Z` | 274 | 123 | 58 | 0 | **93** | 14 |
+| **Host A Total** | — | **1,569** | **802** | **613** | **30** | **124** | **288** |
 
 *Notes:*
 1. `brot.db` on Host A also recorded `239` ephemeral non-persisted Codex runs

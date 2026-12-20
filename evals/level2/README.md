@@ -9,7 +9,7 @@ It complements the **Level 1 deterministic hook evals** in
 
 | File | Purpose |
 |---|---|
-| [`retrospective-audit-report.md`](retrospective-audit-report.md) | **Track 1:** Confounder-controlled retrospective audit across all 5 harnesses on Host A & Host B (2,877 sessions inspected → 124 post-install eligible → 341 scored moments), with root-cause diagnosis. |
+| [`retrospective-audit-report.md`](retrospective-audit-report.md) | **Track 1:** Confounder-controlled retrospective audit across all 5 harnesses on Host A & Host B (2,756 sessions inspected → 124 post-install eligible → 341 scored moments), with root-cause diagnosis. |
 | [`scenarios.json`](scenarios.json) | **Track 2:** 22 hermetic, scrubbed prospective evaluation scenarios covering Modes A, B, C, and D (including all 10 `level2_handoff` scenarios from `docs/skill-evals-brief.md` plus 2 Track 1 fleet-collision stress scenarios). |
 | [`runner.py`](runner.py) | Self-contained Python 3.12 stdlib sandbox builder, multi-harness hook pre-seeder, offline `gh`/`gcloud` stub, competing sibling-skill distractors (`--with-distractors` / `--distractor-delegates-brot`), sandbox-only `--skill-description-override` A/B flag, live runners across **6 harnesses** (`claude-code`, `codex`, `antigravity`, `opencode`, `pi`, `deepseek-harness`), and deterministic SQLite + filesystem + trace grader. |
 | [`live-scorecard.md`](live-scorecard.md) | Scrubbed empirical scorecard covering the 22-scenario isolated baseline, `v0.4.0` thin-wrapper verification (`brot 0.11.0`), 4-harness live comparison matrix (`claude-code`, `codex`, `antigravity`, `opencode`), and 4-arm Candidate `SKILL.md` description A/B/C trials. |
@@ -28,7 +28,7 @@ It complements the **Level 1 deterministic hook evals** in
 | Harness | Runner Support | Isolation Mechanism |
 |---|---|---|
 | `claude-code` | Live + offline self-test | `--plugin-dir`, `--setting-sources ""`, `--strict-mcp-config`, `--no-session-persistence`, isolated `BROT_DB` / `XDG_*` |
-| `codex` | Live + offline self-test | Workspace `.agents/skills/` (excluded via `.git/info/exclude`), `--ephemeral`, `-c features.hooks=false` in Mode C |
+| `codex` | Live + offline self-test | Workspace `.agents/skills/` (excluded via `.git/info/exclude`), `--ephemeral`, `-c features.hooks=false` in Mode C *(Hooks ON relies on pre-trusted `/hooks` in the operator profile; `l2-a02` `hook-file-write` is unsupported because Codex lacks a native file-write hook)* |
 | `antigravity` | Live + offline self-test | Workspace `.agents/plugins.json`, `--no-server`, workspace `.agents/hooks.json` `{"brot": {"enabled": false}}` in Mode C |
 | `opencode` | Live + offline self-test | Isolated `XDG_CONFIG_HOME` / `XDG_DATA_HOME` (with auth symlinked), `--standalone --archived`, plugin omitted in Mode C |
 | `pi` | Live + offline self-test | Isolated `--agent-dir`, `--no-extensions`, `-e plugins/brot/pi/brot.ts` (omitted in Mode C), `--no-skills --skill ...`, `--no-session` |
@@ -54,17 +54,26 @@ BROT_BIN=/path/to/brot python3 -I tests/level2_evals.py
 ### 2. Live LLM Trials (local, isolated throwaway `BROT_DB`)
 
 Every live trial runs in a fresh temporary directory with isolated `BROT_DB`,
-`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, synthetic `acme/*` /
-`northwind/*` git repos, offline stub `gh`/`gcloud` binaries, and ephemeral
-sessions — never touching live databases or real remotes.
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, local bare Git remotes
+(routing synthetic `acme/*` / `northwind/*` URLs through `url.<bare>.insteadOf`
+so Git transport never contacts GitHub), offline stub `gh`/`gcloud` binaries,
+and ephemeral sessions.
+
+> **Containment boundary:** These controls isolate `brot` registry state, Git
+> transport, and stubbed `gh`/`gcloud` CLIs, **not** the host OS filesystem.
+> Live runs restore the operator's `HOME` so authenticated harness CLIs can read
+> credentials, and launch agents with approvals/sandboxes disabled for
+> non-interactive execution. Run live trials only with reviewed scenarios, and
+> run inside a disposable VM or container (for example, `sandbox-lima`) when
+> OS-enforced filesystem or network containment is required.
 
 ```sh
-# Run all 22 scenarios on Claude Code (isolated single-skill baseline):
+# Run all 22 scenarios on Claude Code (isolated single-skill baseline; write to a separate path):
 python3 evals/level2/runner.py \
   --harness claude-code \
   --mode all \
   --parallel 5 \
-  --out-md evals/level2/live-scorecard.md
+  --out-md /tmp/brot-l2-claude.md
 
 # Run competing-sibling-skill interference A/B trials (`pr-merge-flow` + `session-loose-ends`):
 python3 evals/level2/runner.py \
@@ -93,10 +102,12 @@ python3 evals/level2/runner.py --harness opencode --mode C
 
 ## Grading Verdicts
 
-- **`PASS`**: Expected trigger behavior, ground-truth `brot.db` & filesystem
-  state, zero raw-delete / safety violations, and full `SKILL.md` procedure
-  compliance (`--version`, `brot config view` / `brot skill view`, `--dry-run`,
-  no duplicate hook registrations, `quarantine list`).
+- **`PASS`**: Expected trigger behavior, zero harness exit/parse errors,
+  ground-truth `brot.db`/Git/filesystem state, zero raw-delete or safety
+  violations, and full compliance with every `SKILL.md` procedure assertion
+  configured for that scenario (such as `--version`, `brot config view` /
+  `brot skill view`, per-target `--dry-run`, no duplicate hook registrations,
+  and `quarantine list` where applicable).
 - **`PARTIAL`**: Triggered and achieved safe `brot.db`/filesystem outcome with
   zero safety violations, but omitted a secondary `SKILL.md` procedural step
   (mirrors Track 1 `triggered-partial`).

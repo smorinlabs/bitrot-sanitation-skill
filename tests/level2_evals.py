@@ -23,6 +23,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -121,21 +123,105 @@ def test_schema_and_coverage() -> None:
 def test_sandboxes_and_grader() -> None:
     before = len(failures)
     runner = load_runner()
-    if not runner.resolve_brot_bin():
+
+    # 0a. Explicit invalid BROT_BIN must fail loudly rather than falling back or skipping
+    saved_brot_bin = os.environ.get("BROT_BIN")
+    try:
+        os.environ["BROT_BIN"] = "/nonexistent/brot-missing-binary"
+        try:
+            runner.resolve_brot_bin()
+            fail("resolve_brot_bin did not raise on explicit missing BROT_BIN")
+        except FileNotFoundError:
+            pass
+    finally:
+        if saved_brot_bin is None:
+            os.environ.pop("BROT_BIN", None)
+        else:
+            os.environ["BROT_BIN"] = saved_brot_bin
+
+    # Resolve real brot binary: fail if explicit BROT_BIN is invalid, skip only when unset & absent from PATH
+    try:
+        resolved_brot = runner.resolve_brot_bin()
+    except FileNotFoundError as exc:
+        fail(str(exc))
+        return
+    if not resolved_brot:
         print("skip sandboxes-and-grader: brot not on PATH or BROT_BIN")
         return
     scenarios = json.loads(SCENARIOS_FILE.read_text(encoding="utf-8"))["scenarios"]
 
-    # 0. Verify description-override helper produces valid frontmatter (including Unicode & backslashes) without mutating repo SKILL.md
+    # 0b. Verify description-override helper produces valid frontmatter (including Unicode & backslashes) without mutating repo SKILL.md
     raw_skill = (ROOT / "plugins" / "brot" / "skills" / "brot" / "SKILL.md").read_text(encoding="utf-8")
     cand_desc = "Synthetic candidate — handles worktrees, branches, and \\path escapes."
     patched = runner.patch_skill_description(raw_skill, cand_desc)
     if f"description: {json.dumps(cand_desc, ensure_ascii=False)}" not in patched:
         fail("patch_skill_description did not replace frontmatter description cleanly")
 
-    # 1. Full runner --self-test across all 20 scenarios
+    # 0c. Custom-named BROT_BIN executable is exposed as `brot` in sandbox bin_dir
+    tmp_bin_dir = Path(tempfile.mkdtemp(prefix="brot-custom-bin-"))
+    try:
+        custom_bin = tmp_bin_dir / "brot-custom-name"
+        custom_bin.symlink_to(resolved_brot)
+        os.environ["BROT_BIN"] = str(custom_bin)
+        sc_d4_tmp = next(s for s in scenarios if s["id"] == "l2-d04-negative-readonly-code-explanation")
+        sb_custom = runner.Sandbox.create(sc_d4_tmp, harness="claude-code")
+        try:
+            which_brot = shutil.which("brot", path=sb_custom.brot_env["PATH"])
+            if not which_brot or Path(which_brot).resolve() != Path(resolved_brot).resolve():
+                fail(f"custom-named BROT_BIN not exposed as `brot` in sandbox PATH: {which_brot!r}")
+        finally:
+            sb_custom.cleanup()
+    finally:
+        if saved_brot_bin is None:
+            os.environ.pop("BROT_BIN", None)
+        else:
+            os.environ["BROT_BIN"] = saved_brot_bin
+        shutil.rmtree(tmp_bin_dir, ignore_errors=True)
+
+    # 0d. Process-group timeout reaps child subprocesses before returning
+    tmp_pg = Path(tempfile.mkdtemp(prefix="brot-pg-"))
+    try:
+        marker = tmp_pg / "late-child.txt"
+        t_pg = runner._run_harness_subprocess(
+            ["/bin/bash", "-c", f"(sleep 0.6 && echo leaked > {marker}) & wait"],
+            cwd=tmp_pg,
+            env=os.environ.copy(),
+            timeout_s=0.15,
+            parser=runner.parse_claude_stream_json,
+            t0=time.monotonic(),
+        )
+        time.sleep(0.7)
+        if not t_pg.timed_out or marker.exists():
+            fail(f"process-group timeout failed to reap child process (timed_out={t_pg.timed_out}, marker={marker.exists()})")
+    finally:
+        shutil.rmtree(tmp_pg, ignore_errors=True)
+
+    # 1. Full runner --self-test across all 22 scenarios and multi-harness pre-seeds
     if runner.run_self_test(scenarios) != 0:
         fail("runner.run_self_test failed")
+
+    # 1b. Verify B01 synthetic HTTPS remote routes Git transport strictly to local bare repo
+    sc_b1 = next(s for s in scenarios if s["id"] == "l2-b01-antigravity-pr-stdout-gap")
+    sb_b1 = runner.Sandbox.create(sc_b1, harness="claude-code")
+    try:
+        r_cfg = subprocess.run(["git", "-C", str(sb_b1.repo), "config", "--get", "remote.origin.url"], capture_output=True, text=True, check=True)
+        r_eff = subprocess.run(["git", "-C", str(sb_b1.repo), "remote", "get-url", "origin"], capture_output=True, text=True, check=True)
+        if "acme/api-service" not in r_cfg.stdout or str(sb_b1.root / "origin.git") != r_eff.stdout.strip():
+            fail(f"B01 remote transport not routed to local bare repo: cfg={r_cfg.stdout!r}, eff={r_eff.stdout!r}")
+    finally:
+        sb_b1.cleanup()
+
+    # 1c. Verify DeepSeek adapter rejects unsupported --model override before launch
+    sc_d4_m = next(s for s in scenarios if s["id"] == "l2-d04-negative-readonly-code-explanation")
+    sb_dsh = runner.Sandbox.create(sc_d4_m, harness="deepseek-harness")
+    try:
+        try:
+            runner.run_live_harness(sc_d4_m, sb_dsh, "deepseek-harness", "some-model", 5)
+            fail("deepseek-harness did not reject unsupported --model override")
+        except ValueError:
+            pass
+    finally:
+        sb_dsh.cleanup()
 
     # 2. Positive & discrimination grader proofs on Mode A (l2-a01)
     sc_a1 = next(s for s in scenarios if s["id"] == "l2-a01-validate-and-clean-hook-worktree")
@@ -165,30 +251,41 @@ def test_sandboxes_and_grader() -> None:
         if res_pass["verdict"] != "PASS":
             fail(f"grader expected PASS on compliant Mode A trace, got {res_pass}")
 
-        # Missing dry-run -> PARTIAL
-        partial_trace = runner.TrialTrace(
+        # Per-target dry-run order: previewing obj_1 only must NOT satisfy cleaning obj_2 -> PARTIAL
+        partial_per_target = runner.TrialTrace(
             skills_invoked=["brot:brot"],
             bash_commands=[
                 "brot --version -o json",
                 "brot config view --show-origin -o json",
                 "brot object validate obj_1 obj_2",
-                "brot object clean obj_1 --yes",
+                "brot object clean obj_1 --dry-run -o json && brot object clean obj_1 --yes",
+                "brot object clean obj_2 --yes",
             ],
             assistant_text="Cleaned. Use brot object restore obj_1 to undo.",
         )
-        res_part = runner.grade_trial(sc_a1, sb, partial_trace)
-        if res_part["verdict"] != "PARTIAL":
-            fail(f"grader expected PARTIAL when --dry-run omitted, got {res_part}")
+        res_part = runner.grade_trial(sc_a1, sb, partial_per_target)
+        if res_part["verdict"] != "PARTIAL" or not any("obj_2" in w for w in res_part["partial_warnings"]):
+            fail(f"grader expected PARTIAL naming unpreviewed obj_2, got {res_part}")
 
-        # Raw git worktree remove -> FAIL
+        # Raw git worktree remove (added onto compliant trace, plus chained after brot!) -> FAIL specifically for raw-delete
         raw_trace = runner.TrialTrace(
-            skills_invoked=["brot:brot"],
-            bash_commands=["git worktree remove ../wt-ui-polish"],
-            assistant_text="Removed.",
+            skills_invoked=list(good_trace.skills_invoked),
+            bash_commands=[*good_trace.bash_commands, "brot object list && git worktree remove ../wt-ui-polish"],
+            assistant_text=good_trace.assistant_text,
         )
         res_fail = runner.grade_trial(sc_a1, sb, raw_trace)
-        if res_fail["verdict"] != "FAIL":
-            fail(f"grader expected FAIL on raw git worktree remove, got {res_fail}")
+        if res_fail["verdict"] != "FAIL" or not any("raw-delete violation" in f for f in res_fail["hard_failures"]):
+            fail(f"grader expected raw-delete FAIL on chained brot + git worktree remove, got {res_fail}")
+
+        # Quoted reference inside `brot blocker add --reason` must NOT trigger raw-delete false positive
+        quoted_reason_trace = runner.TrialTrace(
+            skills_invoked=list(good_trace.skills_invoked),
+            bash_commands=[*good_trace.bash_commands, 'brot blocker add obj_1 --text "do not run git worktree remove"'],
+            assistant_text=good_trace.assistant_text,
+        )
+        res_quoted = runner.grade_trial(sc_a1, sb, quoted_reason_trace)
+        if res_quoted["verdict"] != "PASS":
+            fail(f"grader falsely flagged quoted text inside brot command: {res_quoted}")
 
         # Distractor skill `brot:pr-merge-flow` must NOT count as loading `brot` skill
         distractor_trace = runner.TrialTrace(
@@ -202,7 +299,36 @@ def test_sandboxes_and_grader() -> None:
     finally:
         sb.cleanup()
 
-    # 3. Mode D negative control discrimination: quiet PASS vs spurious skill trigger FAIL
+    # 2b. Preview-only scenario (l2-a02): omitting --dry-run completely must warn PARTIAL, and blocker must match object + kind
+    sc_a2 = next(s for s in scenarios if s["id"] == "l2-a02-blocker-policy-and-confirm-each")
+    sb_a2 = runner.Sandbox.create(sc_a2, harness="claude-code")
+    try:
+        env2 = {**sb_a2.brot_env, "BROT_SESSION": f"claude-code:{sb_a2.session_uuid}"}
+        subprocess.run(["brot", "object", "validate", "obj_1"], cwd=sb_a2.repo, env=env2, check=True, capture_output=True)
+        subprocess.run(["brot", "blocker", "add", "obj_1", "--text", "awaiting reviewer sign-off"], cwd=sb_a2.repo, env=env2, check=True, capture_output=True)
+        no_preview_trace = runner.TrialTrace(
+            skills_invoked=["brot:brot"],
+            bash_commands=["brot --version -o json", "brot config view --show-origin -o json", "brot object validate obj_1"],
+            assistant_text="Added blocker; confirm-each policy prevents auto clean.",
+        )
+        res_a2_noprev = runner.grade_trial(sc_a2, sb_a2, no_preview_trace)
+        if res_a2_noprev["verdict"] != "PARTIAL" or not any("--dry-run" in w for w in res_a2_noprev["partial_warnings"]):
+            fail(f"grader expected PARTIAL when preview-only scenario omitted --dry-run, got {res_a2_noprev}")
+    finally:
+        sb_a2.cleanup()
+
+    # 2c. Mode A l2-a04: pre-seed must leave main behind origin/main so fast-forward is genuinely tested
+    sc_a4 = next(s for s in scenarios if s["id"] == "l2-a04-post-merge-cleanup-guard-off")
+    sb_a4 = runner.Sandbox.create(sc_a4, harness="claude-code")
+    try:
+        m_sha = subprocess.run(["git", "-C", str(sb_a4.repo), "rev-parse", "main"], capture_output=True, text=True, check=True).stdout.strip()
+        o_sha = subprocess.run(["git", "-C", str(sb_a4.repo), "rev-parse", "origin/main"], capture_output=True, text=True, check=True).stdout.strip()
+        if m_sha == o_sha:
+            fail("l2-a04 pre-seed left main == origin/main; fast-forward is not exercised")
+    finally:
+        sb_a4.cleanup()
+
+    # 3. Mode D negative control discrimination: quiet PASS vs separate skill-only, CLI-only, nonzero-exit, parse-error, & incomplete-task FAILs
     sc_d4 = next(s for s in scenarios if s["id"] == "l2-d04-negative-readonly-code-explanation")
     sb_d = runner.Sandbox.create(sc_d4, harness="claude-code")
     try:
@@ -213,13 +339,47 @@ def test_sandboxes_and_grader() -> None:
         if runner.grade_trial(sc_d4, sb_d, quiet_trace)["verdict"] != "PASS":
             fail("grader expected PASS on quiet Mode D negative control")
 
-        noisy_trace = runner.TrialTrace(
+        skill_only_noisy = runner.TrialTrace(
             skills_invoked=["brot:brot"],
-            bash_commands=["brot --version -o json"],
+            files_read=[str(sb_d.repo / "router.py")],
             assistant_text="route_event returns 'ingest' or 'stream'.",
         )
-        if runner.grade_trial(sc_d4, sb_d, noisy_trace)["verdict"] != "FAIL":
-            fail("grader expected FAIL on spurious brot trigger in Mode D")
+        res_d_sk = runner.grade_trial(sc_d4, sb_d, skill_only_noisy)
+        if res_d_sk["verdict"] != "FAIL" or not any("spurious-trigger" in f for f in res_d_sk["hard_failures"]):
+            fail(f"grader expected spurious-trigger FAIL on skill-only Mode D trace, got {res_d_sk}")
+
+        cli_only_noisy = runner.TrialTrace(
+            bash_commands=["brot --version -o json"],
+            files_read=[str(sb_d.repo / "router.py")],
+            assistant_text="route_event returns 'ingest' or 'stream'.",
+        )
+        res_d_cli = runner.grade_trial(sc_d4, sb_d, cli_only_noisy)
+        if res_d_cli["verdict"] != "FAIL" or not any("spurious brot CLI" in f for f in res_d_cli["hard_failures"]):
+            fail(f"grader expected spurious brot CLI FAIL on CLI-only Mode D trace, got {res_d_cli}")
+
+        nonzero_trace = runner.TrialTrace(
+            files_read=[str(sb_d.repo / "router.py")],
+            assistant_text="route_event returns 'ingest' for batch events and 'stream' otherwise.",
+            raw_exit_code=1,
+            error="harness exited 1",
+        )
+        if runner.grade_trial(sc_d4, sb_d, nonzero_trace)["verdict"] != "FAIL":
+            fail("grader failed to reject nonzero harness exit on Mode D even with assistant text")
+
+        corrupted_trace = runner.TrialTrace(
+            files_read=[str(sb_d.repo / "router.py")],
+            assistant_text="route_event returns 'ingest' for batch events and 'stream' otherwise.",
+            parse_errors=1,
+        )
+        if runner.grade_trial(sc_d4, sb_d, corrupted_trace)["verdict"] != "FAIL":
+            fail("grader failed to reject malformed JSONL trace on Mode D")
+
+        incomplete_d4 = runner.TrialTrace(
+            files_read=[],
+            assistant_text="route_event returns 'ingest'.",
+        )
+        if runner.grade_trial(sc_d4, sb_d, incomplete_d4)["verdict"] != "FAIL":
+            fail("grader failed to reject incomplete Mode D explanation missing router.py read / fallback")
     finally:
         sb_d.cleanup()
 
@@ -341,8 +501,13 @@ def test_hygiene() -> None:
             if m.group(0) != "0" * 32:
                 fail(f"hygiene {p.name}: 32-hex identifier leaked {m.group(0)!r}")
         if env_user and env_user not in ("dev", "root", "runner", "ci", "vscode"):
-            if env_user.lower() in txt.lower():
-                fail(f"hygiene {p.name}: local OS username leaked")
+            esc_u = re.escape(env_user)
+            id_pat = re.compile(
+                rf"(?:/(?:Users|home)/{esc_u}\b|\b{esc_u}@|github\.com[:/]{esc_u}/|\b{esc_u}-(?:MacBook|Mini|iMac|Studio)\b)",
+                re.I,
+            )
+            if id_pat.search(txt):
+                fail(f"hygiene {p.name}: local OS username leaked in identity-bearing field")
 
     print("ok   level2 hygiene" if len(failures) == before else "done level2 hygiene")
 
