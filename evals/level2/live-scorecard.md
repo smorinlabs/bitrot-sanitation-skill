@@ -245,10 +245,11 @@ its `creation_sha`, the dry run refused with `BROT504` "branch tip … has not
 advanced past creation_sha" and named no remedy. The agent then stopped to ask
 for `--force-agent`, so the one-shot trial ended with nothing cleaned.
 
-Ten extra `l2-a01` trials per arm reproduced the pattern (Arm 1: 5/10 PASS;
-Candidate v2: 3/10 PASS), and every FAIL skipped `validate`. Pooled over 15
-trials per arm, `l2-a01` passed 8/15 vs. 5/15 (Fisher exact p = 0.46), so the
-cause was the refusal text, not the description. `brot 0.12.0` appends
+Twelve extra `l2-a01` trials per arm, in batches of 2 and 10, reproduced the
+pattern (Arm 1: 1/2 + 5/10 = 6/12 PASS; Candidate v2: 2/2 + 3/10 = 5/12 PASS),
+and all 13 failing trials skipped `validate`. Pooled with Gate 1 (Arm 1: 2/3;
+Candidate v2: 0/3), `l2-a01` passed 8/15 vs. 5/15 (Fisher exact p = 0.46), so
+the cause was the refusal text, not the description. `brot 0.12.0` appends
 `; run 'brot object validate <id>'` to both local-merge `creation_sha`
 refusals, and Gate 2 passed `l2-a01` 3/3 in both arms.
 
