@@ -940,6 +940,36 @@ def parse_deepseek_harness_jsonl(stdout: str) -> TrialTrace:
     return trace
 
 
+def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
+    """Terminate proc's process group and bound final pipe cleanup so detached descendants cannot hang."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        proc.communicate(timeout=2)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        proc.communicate(timeout=2)
+    except subprocess.TimeoutExpired:
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def _run_harness_subprocess(
     cmd: list[str],
     *,
@@ -949,7 +979,7 @@ def _run_harness_subprocess(
     parser: Any,
     t0: float,
 ) -> TrialTrace:
-    """Run a harness CLI in its own process group so timeouts reap child processes before grading."""
+    """Run a harness CLI in its own process group so timeouts and interrupts reap child processes."""
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -962,24 +992,16 @@ def _run_harness_subprocess(
     try:
         stdout, stderr = proc.communicate(timeout=timeout_s)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        try:
-            proc.communicate(timeout=2)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.communicate()
+        _terminate_process_group(proc)
         return TrialTrace(
             timed_out=True,
             raw_exit_code=proc.returncode if proc.returncode is not None else -1,
             duration_s=round(time.monotonic() - t0, 2),
             error=f"timeout after {timeout_s}s",
         )
+    except BaseException:
+        _terminate_process_group(proc)
+        raise
     trace = parser(stdout or "")
     trace.raw_exit_code = proc.returncode
     trace.duration_s = round(time.monotonic() - t0, 2)
