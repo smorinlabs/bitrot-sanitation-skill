@@ -1,6 +1,6 @@
 {
   "name": "brot-opencode",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "brot plugin for OpenCode (V2 server plugin)",
   "license": "MIT",
   "type": "module",

@@ -1,6 +1,6 @@
 # `brot` skill
 
-**Plugin:** `brot` · **Source:** `plugins/brot/skills/brot/` · **Needs:** the `brot` CLI in the range in `plugins/brot/compat.toml` (`>=0.11.0, <0.12.0`)
+**Plugin:** `brot` · **Source:** `plugins/brot/skills/brot/` · **Needs:** the `brot` CLI in the range in `plugins/brot/compat.toml` (`>=0.12.0, <0.13.0`)
 
 ## Thin-wrapper architecture (`brot 0.11+`)
 

@@ -257,7 +257,7 @@ Wire only the hook definitions for your harness:
   ln -s "$CLONE_DIR/plugins/brot/opencode" ~/.config/opencode/plugins/brot
   ```
   - *Upgrade / Uninstall:* `opencode plugin update brot-opencode` / `opencode plugin remove brot-opencode` (or `git -C "$CLONE_DIR" pull` / remove `~/.config/opencode/plugins/brot` for symlinked installs).
-- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support (`brot >=0.11.0` / post-`0.10.0`; `brot <= 0.10.0` is outside `compat.toml`'s `>=0.11.0, <0.12.0` range and silently ignores `brot hook pi`). Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
+- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support, which landed in `0.11.0` (`brot <= 0.10.0` silently ignores `brot hook pi`); this plugin release also requires `compat.toml`'s `>=0.12.0, <0.13.0`. Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
   ```sh
   CLONE_DIR="$PWD/bitrot-sanitation-skill"
   git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
@@ -336,7 +336,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 
 *(Muse also supports `muse skills install` / `muse skills list` in addition to shared `~/.agents/skills` discovery.)*
 
-> **If you copy instead of symlink:** copying only `plugins/brot/skills/brot` removes `../../compat.toml`, so the stub's once-per-session `compat.toml` version-range check will not find `compat.toml`, and `git pull` will not update your copy. Keep `compat.toml` two levels above the copied `skills/brot/` directory (or verify `brot --version -o json` manually against `>=0.11.0, <0.12.0`) and re-copy after pulling updates. (Or use `brot skill install --skill-only` to let the CLI manage thin stubs directly.)
+> **If you copy instead of symlink:** copying only `plugins/brot/skills/brot` removes `../../compat.toml`, so the stub's once-per-session `compat.toml` version-range check will not find `compat.toml`, and `git pull` will not update your copy. Keep `compat.toml` two levels above the copied `skills/brot/` directory (or verify `brot --version -o json` manually against `>=0.12.0, <0.13.0`) and re-copy after pulling updates. (Or use `brot skill install --skill-only` to let the CLI manage thin stubs directly.)
 
 **What changes without hooks:**
 - The agent registers objects explicitly with `brot object register` instead of relying on automatic post-tool capture.
@@ -387,7 +387,7 @@ If the registration has no session ID or points to a different session, inspect 
 
 `brot doctor` does not check whether your harness loaded the `brot` skill. Confirm discovery explicitly:
 - Inspect your harness's loaded plugins/skills (for example `agy plugin list`, `borg1 skills list`, `muse skills list`, or your harness's skill/plugin menu).
-- **Plugin-managed or Mode C symlinked installs (`brot-managed-by: "plugin"`):** start a session and ask the agent: *"Check `brot` status for this session."* Confirm the agent runs `brot skill view -o table` (verifying full guide content loads, not just a slug), compares `brot --version -o json` against `../../compat.toml` (`>=0.11.0, <0.12.0`), and uses `brot` commands rather than inspecting the filesystem raw.
+- **Plugin-managed or Mode C symlinked installs (`brot-managed-by: "plugin"`):** start a session and ask the agent: *"Check `brot` status for this session."* Confirm the agent runs `brot skill view -o table` (verifying full guide content loads, not just a slug), compares `brot --version -o json` against `../../compat.toml` (`>=0.12.0, <0.13.0`), and uses `brot` commands rather than inspecting the filesystem raw.
 - **CLI-managed installs (`brot skill install` / `--skill-only`, `brot-managed-by: "cli"`):** start a session and ask *"Check `brot` status for this session."* Confirm the agent runs `brot skill view -o table` (loading full guide content directly from the installed `brot` binary — CLI-managed stubs intentionally omit the `../../compat.toml` check) and uses `brot` commands rather than inspecting the filesystem raw.
 
 ### 4. Check merged configuration (optional)
