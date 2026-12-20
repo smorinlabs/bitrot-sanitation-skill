@@ -205,7 +205,7 @@ The skill never uses `--force-agent` unless the user asks for it, and then passe
 
 ## 6. Version compatibility (DS-03)
 
-`plugins/brot/compat.toml` holds `brot = ">=0.11.0, <0.12.0"` (floor 0.11.0 covers the built-in `brot skill` progressive-disclosure guide and plugin-aware setup, advertising `"cli-skill-guide"` and `"skill-setup"` in `brot --version -o json`, as well as `auto-close-capture`, `reconcile`, and native `Harness::Borg1`, `Harness::Pi`, and `Harness::DeepSeekHarness` support). It is the only place the supported range is written down. The thin plugin stub directs the agent to compare `brot --version -o json` against `../../compat.toml` once per session and report the installed version, required range, and any missing capabilities on mismatch (DG-02). Hooks do not check the range (§1.1).
+`plugins/brot/compat.toml` holds `brot = ">=0.12.0, <0.13.0"` (floor 0.12.0 covers the A/B-tested stub description that `brot skill install` writes byte-for-byte and the `validate` hint on local-merge `clean` refusals, plus the built-in `brot skill` progressive-disclosure guide and plugin-aware setup, advertising `"cli-skill-guide"` and `"skill-setup"` in `brot --version -o json`, as well as `auto-close-capture`, `reconcile`, and native `Harness::Borg1`, `Harness::Pi`, and `Harness::DeepSeekHarness` support). It is the only place the supported range is written down. The thin plugin stub directs the agent to compare `brot --version -o json` against `../../compat.toml` once per session and report the installed version, required range, and any missing capabilities on mismatch (DG-02). Hooks do not check the range (§1.1).
 
 ## 7. Tests
 

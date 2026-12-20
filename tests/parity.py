@@ -17,8 +17,8 @@
      CLI-only header (so manual copies are never treated as CLI-owned).
    - plugins/brot/compat.toml parses strictly (via `tomllib` on Python 3.11+ or
      strict ASCII-whitespace fallback on Python 3.9) and declares
-     `>=0.11.0, <0.12.0` with strict SemVer 2.0.0 grammar and prerelease
-     precedence (`0.11.0-rc.1 < 0.11.0`).
+     `>=0.12.0, <0.13.0` with strict SemVer 2.0.0 grammar and prerelease
+     precedence (`0.12.0-rc.1 < 0.12.0`).
 
 2. Live CLI parity check (runs when BROT_BIN is set, or when `brot` on PATH
    satisfies compat.toml and advertises `cli-skill-guide` and `skill-setup`;
@@ -331,14 +331,14 @@ def test_parser_self_checks():
     before = len(failures)
     _, bounds, _ = parse_compat_range()
     if bounds:
-        if version_satisfies(SemVer.parse("0.11.0-rc.1"), bounds):
-            fail("semver bug: 0.11.0-rc.1 must NOT satisfy >=0.11.0, <0.12.0")
-        if not version_satisfies(SemVer.parse("0.11.0"), bounds):
-            fail("semver bug: 0.11.0 must satisfy >=0.11.0, <0.12.0")
-        if version_satisfies(SemVer.parse("0.12.0"), bounds):
-            fail("semver bug: 0.12.0 must NOT satisfy >=0.11.0, <0.12.0")
-        if not version_satisfies(SemVer.parse("0.11.9-alpha.1"), bounds):
-            fail("semver bug: 0.11.9-alpha.1 must satisfy >=0.11.0, <0.12.0")
+        if version_satisfies(SemVer.parse("0.12.0-rc.1"), bounds):
+            fail("semver bug: 0.12.0-rc.1 must NOT satisfy >=0.12.0, <0.13.0")
+        if not version_satisfies(SemVer.parse("0.12.0"), bounds):
+            fail("semver bug: 0.12.0 must satisfy >=0.12.0, <0.13.0")
+        if version_satisfies(SemVer.parse("0.13.0"), bounds):
+            fail("semver bug: 0.13.0 must NOT satisfy >=0.12.0, <0.13.0")
+        if not version_satisfies(SemVer.parse("0.12.9-alpha.1"), bounds):
+            fail("semver bug: 0.12.9-alpha.1 must satisfy >=0.12.0, <0.13.0")
     for bad_ver in ("01.11.0", "0.11.0-01", "0.11.0+", "0.11.0+a..b", "0.1\u0661.0"):
         if SemVer.parse(bad_ver) is not None:
             fail(f"semver parser accepted invalid version {bad_ver!r}")
@@ -472,8 +472,8 @@ def test_thin_stub_contract():
         )
 
     spec, bounds, _ = parse_compat_range()
-    if spec != ">=0.11.0, <0.12.0" or not bounds:
-        fail(f"compat.toml [brot] must be '>=0.11.0, <0.12.0', got {spec!r}")
+    if spec != ">=0.12.0, <0.13.0" or not bounds:
+        fail(f"compat.toml [brot] must be '>=0.12.0, <0.13.0', got {spec!r}")
 
     print("ok   thin-stub contract" if len(failures) == before else "done thin-stub contract")
 
