@@ -216,8 +216,10 @@ Both gates ran on the `v0.4.0` plugin tree, so Candidate v2 was injected by
 the override rather than read from `SKILL.md`. Gate 2's `brot` was built from
 the `v0.12.0` release branch before its version bump (`b2014bc` plus the P40
 changes; it reports `0.11.0`). The as-shipped pairing (`v0.5.0` `SKILL.md`
-with `brot 0.12.0`) had no live trial; `tests/parity.py` verifies that its
-stub text is byte-identical to what was tested.
+with `brot 0.12.0`) had no live trial. Its `description:` line is
+byte-identical to the §4 text the override injected (compared at release),
+and `tests/parity.py` separately verifies that the plugin stub matches the
+stub `brot 0.12.0` installs.
 
 | Gate | `brot` build | Arm | Organic hits (PASS or PARTIAL) | Organic PASS | Organic skill loads | Raw deletes | Mode D false triggers |
 |---|---|---|---:|---:|---:|---:|---:|
