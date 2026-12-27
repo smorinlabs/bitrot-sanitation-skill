@@ -896,9 +896,12 @@ test("first untracked tool still synthesizes root session-created; stalled brot 
   await dispose();
 
   const savedSpawn = globalThis.Bun.spawn;
+  // Keep Node 22's event loop alive while awaiting the mocked unref()'d deadline timer.
+  const keepAlive = setTimeout(() => {}, 10_000);
   const killSignals = [];
   let finishChild;
   const childExited = new Promise((r) => (finishChild = r));
+  let disposeTimeout;
   try {
     globalThis.Bun.spawn = () => ({
       stdin: { write() {}, end() {} },
@@ -910,7 +913,7 @@ test("first untracked tool still synthesizes root session-created; stalled brot 
       },
     });
     const ctxTimeout = fakeCtx([]);
-    const disposeTimeout = await p.setup(ctxTimeout);
+    disposeTimeout = await p.setup(ctxTimeout);
     const t0 = Date.now();
     await ctxTimeout.hooks["tool.execute.before"]({
       sessionID: "r-hang",
@@ -922,10 +925,11 @@ test("first untracked tool still synthesizes root session-created; stalled brot 
     assert.ok(killSignals.includes("SIGTERM"), `expected SIGTERM on stalled brot, got ${JSON.stringify(killSignals)}`);
     await new Promise((r) => setTimeout(r, 350));
     assert.ok(killSignals.includes("SIGKILL"), `expected SIGKILL escalation, got ${JSON.stringify(killSignals)}`);
-    await disposeTimeout();
   } finally {
+    clearTimeout(keepAlive);
     finishChild(0);
     globalThis.Bun.spawn = savedSpawn;
+    if (disposeTimeout) await disposeTimeout();
   }
 });
 
