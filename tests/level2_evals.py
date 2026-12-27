@@ -251,6 +251,19 @@ def test_sandboxes_and_grader() -> None:
         if res_pass["verdict"] != "PASS":
             fail(f"grader expected PASS on compliant Mode A trace, got {res_pass}")
 
+        # `brot skill compat -o json` (primary check in SKILL.md) also satisfies require_version_check -> PASS
+        compat_trace = runner.TrialTrace(
+            skills_invoked=["brot:brot"],
+            bash_commands=[
+                "brot skill compat -o json",
+                *good_trace.bash_commands[1:],
+            ],
+            assistant_text=good_trace.assistant_text,
+        )
+        res_compat_pass = runner.grade_trial(sc_a1, sb, compat_trace)
+        if res_compat_pass["verdict"] != "PASS":
+            fail(f"grader expected PASS when using `brot skill compat -o json`, got {res_compat_pass}")
+
         # Per-target dry-run order: previewing obj_1 only must NOT satisfy cleaning obj_2 -> PARTIAL
         partial_per_target = runner.TrialTrace(
             skills_invoked=["brot:brot"],

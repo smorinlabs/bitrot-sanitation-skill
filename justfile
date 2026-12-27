@@ -10,12 +10,17 @@ gen-check:
 gen-brot:
     "${BROT_BIN:-brot}" skill generate --target plugin --group skill --group compat --group hooks --out plugins/brot
 
-# fail if generated plugin SKILL.md, compat.toml, or declarative hooks drift from brot CLI or git
+# fail if generated plugin SKILL.md, compat.toml, or declarative hooks drift from brot CLI or git HEAD
 gen-brot-check:
     #!/usr/bin/env sh
     set -eu
     "${BROT_BIN:-brot}" skill generate --target plugin --group skill --group compat --group hooks --out plugins/brot --check
-    git diff --exit-code -- plugins/brot/skills/brot/SKILL.md plugins/brot/compat.toml plugins/brot/hooks plugins/brot/hooks.json
+    git diff HEAD --exit-code -- plugins/brot/skills/brot/SKILL.md plugins/brot/compat.toml plugins/brot/hooks plugins/brot/hooks.json
+    untracked="$(git ls-files --others --exclude-standard -- plugins/brot/skills/brot/SKILL.md plugins/brot/compat.toml plugins/brot/hooks plugins/brot/hooks.json)"
+    if [ -n "$untracked" ]; then
+        printf 'untracked generated plugin asset(s):\n%s\n' "$untracked" >&2
+        exit 1
+    fi
 
 # thin-wrapper contract and (when compatible BROT_BIN/PATH exists) live CLI parity
 parity:
