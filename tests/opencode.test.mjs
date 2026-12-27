@@ -147,6 +147,7 @@ test("every call uses the literal argv brot doctor recognises, sets PLUGIN_ROOT,
       { type: "session.execution.started", data: { sessionID: "root" } },
       { type: "session.execution.interrupted", data: { sessionID: "root", reason: "user" } },
       { type: "session.execution.interrupted", data: { sessionID: "root", reason: "shutdown" } },
+      { type: "session.execution.failed", data: { sessionID: "root", reason: "shutdown" } },
       { type: "session.execution.succeeded", data: { sessionID: "root" } },
       { type: "session.deleted", data: { sessionID: "root" } },
       { type: "session.idle", data: { sessionID: "root" } },
@@ -155,6 +156,7 @@ test("every call uses the literal argv brot doctor recognises, sets PLUGIN_ROOT,
     await tick();
     assert.deepEqual(names(), [
       "brot hook opencode session-created",
+      "brot hook opencode execution-ended",
       "brot hook opencode execution-ended",
       "brot hook opencode execution-ended",
       "brot hook opencode execution-ended",
@@ -183,10 +185,17 @@ test("every call uses the literal argv brot doctor recognises, sets PLUGIN_ROOT,
     assert.deepEqual(calls[2].payload.evidence, { reason: "shutdown", shutdown: true });
 
     assert.equal(calls[3].payload.session, "root");
-    assert.deepEqual(calls[3].payload.evidence, { reason: "succeeded" });
+    assert.deepEqual(calls[3].payload.evidence, { reason: "failed" });
+    assert.deepEqual(calls[3].payload.harness_fields, {
+      event_type: "session.execution.failed",
+      raw_reason: "shutdown",
+    });
 
     assert.equal(calls[4].payload.session, "root");
-    assert.deepEqual(calls[4].payload.evidence, { reason: "deleted" });
+    assert.deepEqual(calls[4].payload.evidence, { reason: "succeeded" });
+
+    assert.equal(calls[5].payload.session, "root");
+    assert.deepEqual(calls[5].payload.evidence, { reason: "deleted" });
   } finally {
     if (savedRoot !== undefined) process.env.PLUGIN_ROOT = savedRoot;
   }
@@ -649,6 +658,25 @@ test("shell tool-after captures exit_code/failed/exit_known, relative workdir, a
   assert.ok(out.endsWith("https://github.com/acme/repo/pull/99\n"), "tail PR URL should be preserved");
   assert.equal(Buffer.from(out, "utf8").toString("utf8"), out, "no split surrogate pairs");
   assert.ok(!out.includes("\uFFFD"), "no replacement characters");
+
+  // 4. Multi-line output snaps head/tail cuts to newline boundaries so a URL straddling
+  //    the cut is never truncated mid-number (e.g., /pull/1234 -> /pull/12).
+  const preLines = "line\n".repeat(6548); // 32,740 chars
+  const straddlingUrl = "https://github.com/acme/repo/pull/123456\n";
+  const midNoise = "noise\n".repeat(7000);
+  const tailPr = "https://github.com/acme/repo/pull/999\n";
+  await ctx.hooks["tool.execute.after"]({
+    sessionID: "s-sh",
+    id: "c-lines",
+    tool: "shell",
+    status: "completed",
+    input: { command: "gh pr create --fill" },
+    result: { output: { exitCode: 0, output: preLines + straddlingUrl + midNoise + tailPr } },
+  });
+  const mlOut = calls[3].payload.evidence.output;
+  assert.ok(mlOut.length <= 65_536);
+  assert.ok(!mlOut.includes("/pull/123"), "must not cut straddling PR URL mid-number");
+  assert.ok(mlOut.endsWith(tailPr), "complete trailing PR URL must be preserved");
 });
 
 test("write pre-stat sets evidence.existed_before, strips input.content, follows abs dir precedence, and caps UTF-8 pending context", async () => {
@@ -1175,7 +1203,8 @@ test("live real-brot v2 SQLite E2E: doctor, same-instance-clear, multi-instance 
         assert.equal(sessionRow("oc-repoB").liveness, "ended");
       }
 
-      // 10. Deleted root is never taken as a /clear predecessor.
+      // 10. Deleted root pushed back-to-back with a new root is awaited in order
+      //     and never taken as a /clear predecessor.
       {
         const ctx3 = pushableCtx({ directory: repoA });
         const dispose3 = await p.setup(ctx3);
@@ -1184,12 +1213,12 @@ test("live real-brot v2 SQLite E2E: doctor, same-instance-clear, multi-instance 
           ctx3.pushEvent({ type: "session.created", data: { sessionID: "oc-del-1", location: { directory: repoA } } });
           await waitEvents(b1, 1, "oc-del-1");
           const b2 = maxEventId();
+          // Back-to-back without awaiting between pushes: brot.js awaits session-deleted before session-created.
           ctx3.pushEvent({ type: "session.deleted", data: { sessionID: "oc-del-1" } });
-          await waitEvents(b2, 1, "oc-del-1 delete");
-          const b3 = maxEventId();
           ctx3.pushEvent({ type: "session.created", data: { sessionID: "oc-del-2", location: { directory: repoA } } });
-          await waitEvents(b3, 1, "oc-del-2");
+          await waitEvents(b2, 2, "oc-del-1 delete + oc-del-2 create");
           assert.equal(sessionRow("oc-del-1").liveness, "ended");
+          assert.equal(sessionRow("oc-del-1").end_reason, "deleted");
           assert.equal(sessionRow("oc-del-2").start_source, "startup");
         } finally {
           ctx3.close();

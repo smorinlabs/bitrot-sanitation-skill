@@ -48,11 +48,13 @@ function exitCodeOf(e) {
 function capOutput(text) {
   if (!text || text.length <= MAX_OUTPUT_CHARS) return text || undefined;
   let headEnd = HEAD_OUTPUT_CHARS;
-  const hc = text.charCodeAt(headEnd - 1);
-  if (hc >= 0xd800 && hc <= 0xdbff) headEnd -= 1;
+  const headNl = text.lastIndexOf("\n", headEnd);
+  if (headNl > 0) headEnd = headNl;
+  else if (text.charCodeAt(headEnd - 1) >= 0xd800 && text.charCodeAt(headEnd - 1) <= 0xdbff) headEnd -= 1;
   let tailStart = text.length - TAIL_OUTPUT_CHARS;
-  const tc = text.charCodeAt(tailStart);
-  if (tc >= 0xdc00 && tc <= 0xdfff) tailStart += 1;
+  const tailNl = text.indexOf("\n", tailStart);
+  if (tailNl !== -1 && tailNl + 1 < text.length) tailStart = tailNl + 1;
+  else if (text.charCodeAt(tailStart) >= 0xdc00 && text.charCodeAt(tailStart) <= 0xdfff) tailStart += 1;
   return `${text.slice(0, headEnd)}\n${text.slice(tailStart)}`;
 }
 
@@ -368,7 +370,7 @@ export default {
               pendingContext.delete(id);
               sessionDirs.delete(id);
               seenSessions.delete(id);
-              void send("session-deleted", {
+              await send("session-deleted", {
                 session: id,
                 cwd: evDir,
                 evidence: { reason: "deleted" },
@@ -383,7 +385,7 @@ export default {
                   seenSessions.delete(sid);
                 }
               }
-              void send("location-shutdown", {
+              await send("location-shutdown", {
                 cwd: evDir,
                 evidence: { scope: "directory", reason: "shutdown" },
                 harnessFields: { event_type: "location.shutdown" },
@@ -404,13 +406,20 @@ export default {
               if (!id) continue;
               const suffix = type.slice("session.execution.".length);
               const dataReason = str(ev.data?.reason);
-              const reason = dataReason || suffix || undefined;
               const isShutdown = suffix === "interrupted" && dataReason === "shutdown";
+              const reason = isShutdown
+                ? "shutdown"
+                : dataReason && dataReason !== "shutdown"
+                  ? dataReason
+                  : suffix || undefined;
               void send("execution-ended", {
                 session: id,
                 cwd: evDir,
                 evidence: { ...(reason ? { reason } : {}), ...(isShutdown ? { shutdown: true } : {}) },
-                harnessFields: { event_type: type },
+                harnessFields: {
+                  event_type: type,
+                  ...(dataReason && dataReason !== reason ? { raw_reason: dataReason } : {}),
+                },
               }, false);
             }
           } catch {}
