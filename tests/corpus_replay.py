@@ -979,7 +979,8 @@ def _query_close_info(db: Path, oid: int) -> tuple:
     con = sqlite3.connect(db)
     try:
         return con.execute(
-            "SELECT status, close_verified, close_rule, close_prior_status, close_bypass "
+            "SELECT status, close_verified, close_rule, close_prior_status, close_bypass, "
+            "observed_state, observed_confidence, ledger_state "
             "FROM objects WHERE id = ?",
             (oid,),
         ).fetchone()
@@ -1116,7 +1117,7 @@ def _replay_one(
         active_alias = "main"
 
         init_p = subprocess.run(
-            [brot_bin, "session", "list", "-o", "json"],
+            [brot_bin, "doctor", "--fix"],
             cwd=repo,
             env={**base_env, **_session_env_for(harness, session_ids[active_alias])},
             stdin=subprocess.DEVNULL,
@@ -1397,9 +1398,28 @@ def _check_added(ctx: str, expect: dict, harness: str, added: list[tuple], step:
 def _check_closed(ctx: str, db: Path, expect: dict, before_action_id: int, fail) -> None:
     for item in expect.get("objects_closed") or []:
         oid = int(_find_obj_id(db, item["spec"]).removeprefix("obj_"))
-        status, verified, rule, prior, bypass = _query_close_info(db, oid)
-        if status != "cleaned":
-            fail(f"{ctx}: expected {item['spec']} closed to 'cleaned', got {status!r}")
+        status, verified, rule, prior, bypass, obs_state, obs_conf, ledger = _query_close_info(db, oid)
+        if item["verified"] == "unverified":
+            want_status = item.get("prior_status", "active")
+            if status != want_status:
+                fail(f"{ctx}: unverified close for {item['spec']} kept status {status!r}, want {want_status!r}")
+            if ledger != "none":
+                fail(f"{ctx}: unverified close for {item['spec']} ledger_state {ledger!r} != 'none'")
+            if obs_state != "absent" or obs_conf != "unverified":
+                fail(
+                    f"{ctx}: unverified close for {item['spec']} observed "
+                    f"{obs_state!r}/{obs_conf!r}, want 'absent'/'unverified'"
+                )
+        else:
+            if status != "cleaned":
+                fail(f"{ctx}: expected {item['spec']} closed to 'cleaned', got {status!r}")
+            if ledger != "disposed":
+                fail(f"{ctx}: verified close for {item['spec']} ledger_state {ledger!r} != 'disposed'")
+            if obs_state != "absent" or obs_conf != "verified":
+                fail(
+                    f"{ctx}: verified close for {item['spec']} observed "
+                    f"{obs_state!r}/{obs_conf!r}, want 'absent'/'verified'"
+                )
         if verified != item["verified"]:
             fail(f"{ctx}: close_verified {verified!r} != {item['verified']!r} for {item['spec']}")
         if rule != item["rule_code"]:
@@ -1412,7 +1432,7 @@ def _check_closed(ctx: str, db: Path, expect: dict, before_action_id: int, fail)
             fail(f"{ctx}: missing new clean-hook action_log for {item['spec']} ({item['rule_code']})")
     for spec, want_st in (expect.get("objects_still_status") or {}).items():
         oid = int(_find_obj_id(db, spec).removeprefix("obj_"))
-        status, _ver, rule, _prior, _bypass = _query_close_info(db, oid)
+        status, _ver, rule, *_rest = _query_close_info(db, oid)
         if status != want_st:
             fail(f"{ctx}: expected {spec} status {want_st!r}, got {status!r}")
         if rule is not None:

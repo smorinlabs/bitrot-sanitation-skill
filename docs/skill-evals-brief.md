@@ -79,12 +79,12 @@ Evaluate each scrubbed handoff/control scenario across six explicit modes:
    spuriously trigger on pure edits/tests with no trackable artifacts or cleanup.
 6. **Mode E — Thin-Wrapper Bootstrap & Degraded Loading (P32):**
    - **Bootstrap success:** verify the thin `SKILL.md` invokes `brot skill view -o table`
-     (unaffected by `BROT_OUTPUT=name`), checks `brot --version -o json` against
-     `../../compat.toml`, and loads Layer 2 topics (`brot skill view <topic> -o table`) on demand.
+     (unaffected by `BROT_OUTPUT=name`), verifies `guide-v1` and `hook-v1` via
+     `brot skill compat -o json` (or `brot --version -o json`), and loads Layer 2 topics (`brot skill view <topic> -o table`) on demand.
    - **Missing `brot`:** verify agent gives install instructions and stops registering
      without emulating a registry in notes.
-   - **Unsupported `brot` version (`<0.12.0` or `>=0.13.0`):** verify agent reports the
-     installed version, required range (`compat.toml`), and any missing capabilities.
+   - **Missing required capability (e.g., `guide-v1` or `hook-v1` absent):** verify agent reports the
+     missing required capability from `brot skill compat -o json` / `brot --version -o json`.
    - **Failed guide loading (`brot skill view -o table` errors or returns empty):**
      verify agent permits read-only checks/registration where possible while
      withholding cleanup, `--force-agent`, and `brot quarantine purge` until actual

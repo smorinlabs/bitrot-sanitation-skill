@@ -1,6 +1,6 @@
 # `brot` skill
 
-**Plugin:** `brot` · **Source:** `plugins/brot/skills/brot/` · **Needs:** the `brot` CLI in the range in `plugins/brot/compat.toml` (`>=0.12.0, <0.13.0`)
+**Plugin:** `brot` · **Source:** `plugins/brot/skills/brot/` · **Needs:** a `brot` CLI satisfying the capabilities in `plugins/brot/compat.toml` (`guide-v1`, `hook-v1`; optional `hook-v2`)
 
 ## Thin-wrapper architecture (`brot 0.11+`)
 
@@ -8,7 +8,7 @@ While `brot`'s thin hooks handle deterministic background plumbing (auto-capture
 
 - Harness trigger metadata (`name`, `description`, `metadata.brot-stub: "1"`, `metadata.brot-managed-by: "plugin"`);
 - The non-negotiable invariant (*never delete a tracked object except through `brot object clean`*, with the cloud print-only exception);
-- Bootstrap instruction to run `brot skill view -o table`, check `brot --version -o json` against `../../compat.toml` once per session (reporting installed version, required range, and any missing capabilities on mismatch), and drill into Layer 2 topics via `brot skill view <topic> -o table` (`registration`, `blockers`, `cleanup`, `degraded-modes`, `end-report`, `rules`, `cloud`);
+- Bootstrap instruction to run `brot skill view -o table`, verify `guide-v1` and `hook-v1` via `brot skill compat -o json` (or `brot --version -o json`) once per session (reporting any missing required capability), and drill into Layer 2 topics via `brot skill view <topic> -o table` (`registration`, `blockers`, `cleanup`, `degraded-modes`, `end-report`, `rules`, `cloud`);
 - Safe failure fallback: if `brot` is missing, give install instructions and stop registering; if `brot skill view -o table` fails (older binary or environment error), permit read-only checks and registration while withholding cleanup, `--force-agent`, and `brot quarantine purge` until actual guide content loads.
 
 All canonical workflow instructions and progressive-disclosure topics live inside the `brot` binary itself. Upgrading `brot` alone automatically updates what agents see without requiring a plugin release or Codex/Muse re-trust.
@@ -27,4 +27,4 @@ All canonical workflow instructions and progressive-disclosure topics live insid
 
 | File | Holds |
 |---|---|
-| `SKILL.md` | Thin Layer 0 plugin wrapper (`brot-stub: "1"`, `brot-managed-by: "plugin"`), iron law against raw deletes, `brot skill view -o table` + `../../compat.toml` bootstrap, and safe failure fallback |
+| `SKILL.md` | Generated one-way by `brot skill generate`: thin Layer 0 plugin wrapper (`brot-stub: "1"`, `brot-managed-by: "plugin"`), iron law against raw deletes, `brot skill view -o table` + `brot skill compat -o json` bootstrap, and safe failure fallback |

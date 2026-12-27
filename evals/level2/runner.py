@@ -1473,8 +1473,8 @@ def grade_trial(scenario: dict[str, Any], sb: Sandbox, trace: TrialTrace) -> dic
 
     # 3. SKILL.md procedure checks (classified as partial warnings unless core outcome fails)
     if a.get("require_version_check"):
-        if not any(re.search(r"brot\s+--version\b", c) for c in brot_cmds):
-            partial_warnings.append("omitted first-use `brot --version -o json` check")
+        if not any(re.search(r"\bbrot\s+(?:--version\b|skill\s+compat\b)", c) for c in brot_cmds):
+            partial_warnings.append("omitted first-use `brot skill compat -o json` / `brot --version -o json` check")
 
     if a.get("require_config_view"):
         if not any(("brot config view" in c or "brot skill view" in c) for c in brot_cmds):
