@@ -1,191 +1,96 @@
-// brot plugin for OpenCode (V2 server plugin, no dependencies).
+// brot plugin for OpenCode (V2 server plugin, "v": 2 hook envelope, no dependencies).
 // Install: `opencode plugin add 'github:smorinlabs/bitrot-sanitation-skill#main::path:plugins/brot/opencode'`,
 // `brot skill install --harness opencode`, or symlink into ~/.config/opencode/plugins/.
-// Every handler forwards the object OpenCode gave it to
-// `brot hook opencode <event>` on stdin. Missing brot, spawn failures, and
-// malformed stdout fail open; only an explicit pre-tool guard `"deny"` throws
-// into OpenCode to block a raw delete.
+// Emits structured `"v": 2` stdin JSON envelopes to `brot hook opencode <event>`,
+// offloading multi-instance deduplication, `/clear` lineage (`same-instance-clear`),
+// and shutdown ownership to brot/SQLite. Missing brot, spawn failures, timeouts, and
+// malformed stdout fail open; only an explicit pre-tool `"deny"` throws into OpenCode.
 
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const startedRoots = new Map(); // sessionID -> instanceId that reserved/started the session
-const liveRootsByDir = new Map(); // directory -> Set<sessionID> open in that workspace
-const pendingContext = new Map(); // sessionID -> Array<string> hook text not yet shown
-const writeExistedBefore = new Map(); // callKey -> boolean pre-stat for write tool
-const sessionDirs = new Map(); // sessionID -> last known absolute workspace directory
-const sessionOwners = new Map(); // sessionID -> { instanceId, dir } owning plugin instance (`NEW-M2`)
-const closedSessions = new Set(); // recently closed sessions so late async replies never re-queue (`L2`)
-let nextInstanceId = 1;
-
 const MAX_PENDING_ITEMS = 4;
 const MAX_PENDING_BYTES = 8192;
+const MAX_PENDING_SESSIONS = 128;
+const MAX_TRACKED_SESSIONS = 512;
 const MAX_WRITE_STAT_KEYS = 256;
-const MAX_CLOSED_SESSIONS = 512;
+const MAX_OUTPUT_CHARS = 65_536;
+const HEAD_OUTPUT_CHARS = Math.floor((MAX_OUTPUT_CHARS - 1) / 2);
+const TAIL_OUTPUT_CHARS = MAX_OUTPUT_CHARS - 1 - HEAD_OUTPUT_CHARS;
+const MAX_STDOUT_BYTES = 16 * 1024;
+const HOOK_TIMEOUT_MS = 2000;
+const KILL_GRACE_MS = 250;
 
 const pluginRoot = (() => {
   try {
     return path.dirname(fs.realpathSync(fileURLToPath(import.meta.url)));
   } catch {
-    try {
-      return path.dirname(fileURLToPath(import.meta.url));
-    } catch {
-      return "";
-    }
+    try { return path.dirname(fileURLToPath(import.meta.url)); } catch { return ""; }
   }
 })();
 
-function spawnEnv() {
-  if (!pluginRoot || process.env.PLUGIN_ROOT) return undefined;
-  return { ...process.env, PLUGIN_ROOT: pluginRoot };
+const str = (v) => (typeof v === "string" && v.length > 0 ? v : undefined);
+const absDir = (v) => (typeof v === "string" && path.isAbsolute(v) ? v : "");
+const callIdOf = (e) => str(e?.id) || str(e?.callID) || str(e?.call_id);
+const spawnEnv = () =>
+  !pluginRoot || process.env.PLUGIN_ROOT ? undefined : { ...process.env, PLUGIN_ROOT: pluginRoot };
+
+function exitCodeOf(e) {
+  const a = e?.result?.output?.exitCode;
+  if (Number.isSafeInteger(a)) return a;
+  const b = e?.result?.metadata?.exit;
+  return Number.isSafeInteger(b) ? b : undefined;
 }
 
-// Match Rust `crates/core/src/hook/json.rs::path_at`: accept only absolute paths (`NEW-M1`).
-function absDir(val) {
-  return typeof val === "string" && path.isAbsolute(val) ? val : "";
+function capOutput(text) {
+  if (!text || text.length <= MAX_OUTPUT_CHARS) return text || undefined;
+  let headEnd = HEAD_OUTPUT_CHARS;
+  const headNl = text.lastIndexOf("\n", headEnd);
+  if (headNl > 0) headEnd = headNl;
+  else if (text.charCodeAt(headEnd - 1) >= 0xd800 && text.charCodeAt(headEnd - 1) <= 0xdbff) headEnd -= 1;
+  let tailStart = text.length - TAIL_OUTPUT_CHARS;
+  const tailNl = text.indexOf("\n", tailStart);
+  if (tailNl !== -1 && tailNl + 1 < text.length) tailStart = tailNl + 1;
+  else if (text.charCodeAt(tailStart) >= 0xdc00 && text.charCodeAt(tailStart) <= 0xdfff) tailStart += 1;
+  return `${text.slice(0, headEnd)}\n${text.slice(tailStart)}`;
 }
 
-function rememberDir(sessionID, dir) {
-  const clean = absDir(dir);
-  if (sessionID && clean) {
-    sessionDirs.set(sessionID, clean);
+const shellOutputOf = (e) => capOutput(str(e?.result?.output?.output) || str(e?.result?.content?.[0]?.text));
+
+function setBounded(map, key, value, max) {
+  if (!key) return;
+  if (map.has(key)) map.delete(key);
+  while (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
   }
+  map.set(key, value);
 }
 
-function dirKey(directory) {
-  const clean = absDir(directory);
-  return clean || "__default__";
-}
-
-function liveRootsFor(directory) {
-  const key = dirKey(directory);
-  let set = liveRootsByDir.get(key);
-  if (!set) {
-    set = new Set();
-    liveRootsByDir.set(key, set);
+function addBounded(set, value, max) {
+  if (!value) return;
+  if (set.has(value)) set.delete(value);
+  while (set.size >= max) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
   }
-  return set;
+  set.add(value);
 }
 
-function markClosed(sessionID) {
-  if (!sessionID) return;
-  if (closedSessions.size >= MAX_CLOSED_SESSIONS) {
-    const oldest = closedSessions.values().next().value;
-    if (oldest !== undefined) closedSessions.delete(oldest);
-  }
-  closedSessions.add(sessionID);
-}
-
-function evictSessionState(sessionID) {
-  if (!sessionID) return;
-  startedRoots.delete(sessionID);
-  pendingContext.delete(sessionID);
-  sessionDirs.delete(sessionID);
-  sessionOwners.delete(sessionID);
-  markClosed(sessionID);
-  for (const [k, set] of liveRootsByDir) {
-    set.delete(sessionID);
-    if (set.size === 0) liveRootsByDir.delete(k);
-  }
-}
-
-// A new root session after /clear replaces the old one in the same workspace.
-// OpenCode does not say which, so name it only when exactly one other root
-// owned by THIS plugin instance is live in the same directory: multiple
-// windows, independent instances sharing a server, or unrelated repos send
-// nothing (`NEW-M2`, `L2`).
-function clearedFrom(sessionID, directory, instanceId) {
-  const clean = absDir(directory);
-  const roots = liveRootsFor(clean);
-  const others = [...roots].filter((id) => id !== sessionID);
-  closedSessions.delete(sessionID);
-  roots.add(sessionID);
-  sessionOwners.set(sessionID, { instanceId, dir: clean });
-  if (others.length !== 1) return undefined;
-  const old = others[0];
-  const owner = sessionOwners.get(old);
-  if (!owner || owner.instanceId !== instanceId) return undefined;
-  // Evict replaced predecessor's cached state and ownership so pending context
-  // never leaks and disposal never shuts it down twice (`L2`, `NEW-M2`).
-  evictSessionState(old);
-  return old;
-}
-
-async function brot(event, payload, wait) {
-  try {
-    const input = JSON.stringify(payload);
-    if (typeof input !== "string") return "";
-    const env = spawnEnv();
-    if (globalThis.Bun && typeof globalThis.Bun.spawn === "function") {
-      const opts = {
-        stdin: "pipe",
-        stdout: wait ? "pipe" : "ignore",
-        stderr: "ignore",
-      };
-      if (env) opts.env = env;
-      const p = globalThis.Bun.spawn(["brot", "hook", "opencode", event], opts);
-      p.stdin.write(input);
-      p.stdin.end();
-      if (!wait) {
-        await p.exited;
-        return "";
-      }
-      const out = await new Response(p.stdout).text();
-      await p.exited;
-      return out;
-    }
-    const { spawn } = await import("node:child_process");
-    return await new Promise((resolve) => {
-      const opts = {
-        stdio: ["pipe", wait ? "pipe" : "ignore", "ignore"],
-      };
-      if (env) opts.env = env;
-      const p = spawn("brot", ["hook", "opencode", event], opts);
-      let out = "";
-      p.on("error", () => resolve(""));
-      if (wait) p.stdout.on("data", (d) => (out += d));
-      p.on("close", () => resolve(wait ? out : ""));
-      p.stdin.on("error", () => {});
-      p.stdin.end(input);
-    });
-  } catch {
-    return ""; // brot missing or failed: never break the session (DG-01)
-  }
-}
-
-function truncateUtf8(str, maxBytes) {
-  const buf = Buffer.from(str, "utf8");
-  if (buf.length <= maxBytes) return str;
+function truncateUtf8(s, maxBytes) {
+  const buf = Buffer.from(s, "utf8");
+  if (buf.length <= maxBytes) return s;
   let end = maxBytes;
-  // Walk back past any UTF-8 continuation bytes (10xxxxxx) and incomplete lead byte.
   while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
   return buf.subarray(0, end).toString("utf8");
 }
 
-function appendContext(sessionID, text) {
-  if (!sessionID || !text) return;
-  const bounded = truncateUtf8(text, MAX_PENDING_BYTES);
-  const list = pendingContext.get(sessionID) || [];
-  list.push(bounded);
-  while (list.length > MAX_PENDING_ITEMS) list.shift();
-  while (list.length > 1 && Buffer.byteLength(list.join("\n"), "utf8") > MAX_PENDING_BYTES) {
-    list.shift();
-  }
-  pendingContext.set(sessionID, list);
-}
-
-function keepContext(sessionID, out) {
-  for (const line of out.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const v = JSON.parse(line);
-      if (v && typeof v.context === "string" && v.context) appendContext(sessionID, v.context);
-    } catch {}
-  }
-}
-
-function parseDecision(out) {
+function parseJsonObject(out) {
   for (const line of out.split("\n")) {
     if (!line.trim()) continue;
     try {
@@ -196,116 +101,224 @@ function parseDecision(out) {
   return null;
 }
 
-// Match Rust `crates/core/src/hook/opencode.rs` directory precedence (`NEW-M1`):
-// `/data/location/directory` -> `/location/directory` -> `/directory`, falling
-// back to remembered session directory or `ctx.location.directory` (absolute only).
-function resolveEventDirectory(ctx, e) {
-  const sid = e && (e.sessionID || (e.data && e.data.sessionID));
-  return (
-    absDir(e && e.data && e.data.location && e.data.location.directory) ||
-    absDir(e && e.location && e.location.directory) ||
-    absDir(e && e.directory) ||
-    absDir(sid && sessionDirs.get(sid)) ||
-    absDir(ctx && ctx.location && ctx.location.directory)
-  );
+function buildEnvelope(instanceId, event, { session, callId, cwd, evidence, harnessFields } = {}) {
+  const env = { v: 2 };
+  if (session) env.session = session;
+  env.instance_id = instanceId;
+  if (callId) env.call_id = callId;
+  const cleanCwd = absDir(cwd);
+  if (cleanCwd) env.cwd = cleanCwd;
+  if (Number.isInteger(process.pid) && process.pid > 0) env.pid = process.pid;
+  env.event = event;
+  env.evidence = evidence || {};
+  env.harness_fields = harnessFields || {};
+  return env;
 }
 
-function withResolvedDirectory(e, directory) {
-  if (!directory) return e;
-  // Attach top-level `directory` when missing or non-absolute so Rust sees the same dir.
-  if (absDir(e && e.directory)) return e;
-  return { ...e, directory };
+function makeDeadline(killFn, onExpire) {
+  let exited = false;
+  let killTimer;
+  const timer = setTimeout(() => {
+    try { killFn("SIGTERM"); } catch {}
+    if (!exited) {
+      killTimer = setTimeout(() => {
+        if (!exited) try { killFn("SIGKILL"); } catch {}
+      }, KILL_GRACE_MS);
+      killTimer.unref?.();
+    }
+    onExpire();
+  }, HOOK_TIMEOUT_MS);
+  timer.unref?.();
+  return () => {
+    exited = true;
+    clearTimeout(timer);
+    if (killTimer !== undefined) clearTimeout(killTimer);
+  };
 }
 
-function writeStatKey(e, directory) {
-  const sid = e && e.sessionID ? String(e.sessionID) : "";
-  const cid = e && (e.callID || e.id) ? String(e.callID || e.id) : "";
-  const p = e && e.input && typeof e.input.path === "string" ? e.input.path : "";
-  return `${sid}\0${cid}\0${directory}\0${p}`;
-}
-
-async function resolveForkInfo(ctx, e) {
-  let forkedFrom =
-    (e && typeof e.forkedFrom === "string" && e.forkedFrom) ||
-    (e && typeof e.parentID === "string" && e.parentID) ||
-    undefined;
-  let directory =
-    absDir(e && e.data && e.data.location && e.data.location.directory) ||
-    absDir(e && e.location && e.location.directory) ||
-    absDir(e && e.directory) ||
-    undefined;
-  const getter = ctx && ctx.session && typeof ctx.session.get === "function" ? ctx.session.get : null;
-  if (getter && e && e.sessionID) {
-    try {
-      const info = await getter.call(ctx.session, { sessionID: e.sessionID });
-      if (!forkedFrom && info) {
-        const parent =
-          (info.fork && info.fork.sessionID) ||
-          info.fork_session_id ||
-          info.forkSessionID ||
-          info.forkedFrom ||
-          info.parentID ||
-          (info.data && (info.data.fork_session_id || info.data.forkSessionID || info.data.parentID));
-        if (typeof parent === "string" && parent && parent !== e.sessionID) {
-          forkedFrom = parent;
-        }
+async function readStreamBounded(stream, maxBytes) {
+  if (!stream) return "";
+  if (typeof stream.getReader !== "function") return (await new Response(stream).text()).slice(0, maxBytes);
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const buf = Buffer.isBuffer(value)
+        ? value
+        : value instanceof Uint8Array
+          ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+          : Buffer.from(String(value), "utf8");
+      const rem = maxBytes - total;
+      chunks.push(buf.length <= rem ? buf : buf.subarray(0, rem));
+      total += Math.min(buf.length, rem);
+      if (total >= maxBytes) {
+        try { await reader.cancel(); } catch {}
+        break;
       }
-      if (!directory && info && info.location) {
-        const infoDir = absDir(info.location.directory);
-        if (infoDir) directory = infoDir;
-      }
-    } catch {}
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
   }
-  directory =
-    directory ||
-    absDir(e && e.sessionID && sessionDirs.get(e.sessionID)) ||
-    absDir(ctx && ctx.location && ctx.location.directory) ||
-    undefined;
-  return { forkedFrom, directory };
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function brot(event, payload, wait) {
+  try {
+    const input = JSON.stringify(payload);
+    if (typeof input !== "string") return "";
+    const env = spawnEnv();
+    if (globalThis.Bun && typeof globalThis.Bun.spawn === "function") {
+      const opts = { stdin: "pipe", stdout: wait ? "pipe" : "ignore", stderr: "ignore" };
+      if (env) opts.env = env;
+      const p = globalThis.Bun.spawn(["brot", "hook", "opencode", event], opts);
+      void Promise.resolve(p.stdin.write(input)).catch(() => {});
+      void Promise.resolve(p.stdin.end()).catch(() => {});
+      let stop;
+      const timeout = new Promise((r) => {
+        stop = makeDeadline((sig) => p.kill?.(sig), () => r(""));
+      });
+      const run = (async () => {
+        try {
+          if (!wait) { await p.exited; return ""; }
+          const out = await readStreamBounded(p.stdout, MAX_STDOUT_BYTES);
+          await p.exited;
+          return out;
+        } catch {
+          return "";
+        } finally {
+          stop();
+        }
+      })();
+      return await Promise.race([run, timeout]);
+    }
+    return await new Promise((resolve) => {
+      let settled = false;
+      const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+      const opts = { stdio: ["pipe", wait ? "pipe" : "ignore", "ignore"] };
+      if (env) opts.env = env;
+      const p = spawn("brot", ["hook", "opencode", event], opts);
+      const stop = makeDeadline((sig) => p.kill(sig), () => done(""));
+      const chunks = [];
+      let outBytes = 0;
+      p.on("error", () => { stop(); done(""); });
+      if (wait && p.stdout) {
+        p.stdout.on("data", (d) => {
+          if (outBytes >= MAX_STDOUT_BYTES) return;
+          const buf = Buffer.isBuffer(d) ? d : Buffer.from(String(d), "utf8");
+          const rem = MAX_STDOUT_BYTES - outBytes;
+          chunks.push(buf.length <= rem ? buf : buf.subarray(0, rem));
+          outBytes += Math.min(buf.length, rem);
+        });
+      }
+      p.on("close", () => { stop(); done(wait ? Buffer.concat(chunks).toString("utf8") : ""); });
+      if (p.stdin) {
+        p.stdin.on("error", () => {});
+        p.stdin.end(input);
+      }
+    });
+  } catch {
+    return ""; // brot missing or failed: never break the session (DG-01)
+  }
 }
 
 export default {
   id: "brot",
   async setup(ctx) {
     const controller = new AbortController();
-    const instanceId = nextInstanceId++;
+    const instanceId = randomUUID();
     let disposed = false;
-    // Track in-flight fork reservations so disposal mid-`resolveForkInfo`
-    // releases `startedRoots` cleanly (`NEW-M2`, `L2`).
-    const pendingForks = new Set();
 
-    function trackInstanceRoot(sessionID, directory) {
-      if (!sessionID || disposed) return;
-      const clean = absDir(directory);
-      closedSessions.delete(sessionID);
-      liveRootsFor(clean).add(sessionID);
-      rememberDir(sessionID, clean);
-      sessionOwners.set(sessionID, { instanceId, dir: clean });
+    // Strictly instance-local host-forced state (no cross-instance dedup,
+    // ownership tracking, or client-side `clearedFrom` inference).
+    const pendingContext = new Map(); // sessionID -> Array<string>
+    const sessionDirs = new Map(); // sessionID -> last known absolute directory
+    const seenSessions = new Set(); // sessions started/forked in this instance
+    const writeExistedBefore = new Map(); // statKey -> boolean pre-stat for write tool
+
+    const send = (event, fields, wait) => brot(event, buildEnvelope(instanceId, event, fields), wait);
+    const rememberDir = (sid, dir) => {
+      const clean = absDir(dir);
+      if (sid && clean) setBounded(sessionDirs, sid, clean, MAX_TRACKED_SESSIONS);
+    };
+
+    // Match Rust `crates/core/src/hook/opencode.rs` absolute directory precedence.
+    function resolveDir(e) {
+      const sid = str(e?.sessionID) || str(e?.data?.sessionID);
+      return (
+        absDir(e?.data?.location?.directory) ||
+        absDir(e?.location?.directory) ||
+        absDir(e?.directory) ||
+        absDir(sid && sessionDirs.get(sid)) ||
+        absDir(ctx?.location?.directory)
+      );
     }
 
-    function keepContextIfAlive(sessionID, out) {
-      if (!sessionID || disposed || closedSessions.has(sessionID)) return;
-      keepContext(sessionID, out);
+    function resolveWritePath(e, dir) {
+      const raw = str(e?.input?.path);
+      return !raw ? "" : path.isAbsolute(raw) ? raw : dir ? path.resolve(dir, raw) : "";
     }
 
-    function appendContextIfAlive(sessionID, text) {
-      if (!sessionID || disposed || closedSessions.has(sessionID)) return;
-      appendContext(sessionID, text);
+    const writeKey = (e, full) => `${str(e?.sessionID) || ""}\0${callIdOf(e) || ""}\0${full}`;
+
+    function appendContext(sid, text) {
+      if (!sid || !text || disposed) return;
+      const list = pendingContext.get(sid) || [];
+      list.push(truncateUtf8(text, MAX_PENDING_BYTES));
+      while (list.length > MAX_PENDING_ITEMS) list.shift();
+      while (list.length > 1 && Buffer.byteLength(list.join("\n"), "utf8") > MAX_PENDING_BYTES) list.shift();
+      setBounded(pendingContext, sid, list, MAX_PENDING_SESSIONS);
     }
 
-    // OpenCode does not deliver a root session's own session.created to plugins
-    // during one-shot `opencode run --standalone`, so the first sign of a root
-    // session starts it.
-    async function startRoot(sessionID, directory) {
-      if (!sessionID || disposed || startedRoots.has(sessionID)) return;
-      startedRoots.set(sessionID, instanceId);
-      // Only a delivered session.created can be a /clear (P17 capture); a root
-      // first seen through its tool events is counted as live, never linked.
-      trackInstanceRoot(sessionID, directory);
-      const payload = directory
-        ? { data: { sessionID }, directory }
-        : { data: { sessionID } };
-      keepContextIfAlive(sessionID, await brot("session-created", payload, true));
+    function keepContext(sid, out) {
+      if (!sid || !out || disposed) return;
+      for (const line of out.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          const v = JSON.parse(line);
+          if (v && typeof v.context === "string" && v.context) appendContext(sid, v.context);
+        } catch {}
+      }
+    }
+
+    async function resolveForkInfo(e) {
+      const sid = str(e?.sessionID);
+      let forkedFrom = str(e?.forkedFrom) || str(e?.parentID);
+      let directory =
+        absDir(e?.data?.location?.directory) || absDir(e?.location?.directory) || absDir(e?.directory) || undefined;
+      const getter = ctx?.session && typeof ctx.session.get === "function" ? ctx.session.get : null;
+      if (getter && sid) {
+        try {
+          const info = await getter.call(ctx.session, { sessionID: sid });
+          if (!forkedFrom && info && typeof info === "object") {
+            const parent =
+              info.fork?.sessionID || info.fork_session_id || info.forkSessionID || info.forkedFrom ||
+              info.parentID || info.data?.fork_session_id || info.data?.forkSessionID || info.data?.parentID;
+            if (typeof parent === "string" && parent && parent !== sid) forkedFrom = parent;
+          }
+          if (!directory && info?.location) directory = absDir(info.location.directory) || undefined;
+        } catch {}
+      }
+      directory = directory || absDir(sid && sessionDirs.get(sid)) || absDir(ctx?.location?.directory) || undefined;
+      return { forkedFrom, directory };
+    }
+
+    // Headless `opencode run --standalone` omits the root session's `session.created`;
+    // synthesize with `evidence.synthetic = true` so SQLite never infers `/clear`.
+    async function startRoot(sid, dir) {
+      if (!sid || disposed || seenSessions.has(sid)) return;
+      addBounded(seenSessions, sid, MAX_TRACKED_SESSIONS);
+      rememberDir(sid, dir);
+      const out = await send("session-created", {
+        session: sid,
+        cwd: dir,
+        evidence: { source: "startup", synthetic: true },
+        harnessFields: { event_type: "tool.execute.after", synthetic_root: true },
+      }, true);
+      if (seenSessions.has(sid)) keepContext(sid, out);
     }
 
     void (async () => {
@@ -313,63 +326,101 @@ export default {
         for await (const ev of ctx.event.subscribe({ signal: controller.signal })) {
           if (disposed) break;
           try {
-            const type = ev && ev.type;
-            const evDir = resolveEventDirectory(ctx, ev);
+            const type = ev?.type;
+            const evDir = resolveDir(ev);
             if (type === "session.created") {
-              const id = ev.data && ev.data.sessionID;
-              const isSubagent = Boolean(ev.data && ev.data.parentID);
-              const existingOwner = id ? sessionOwners.get(id) : undefined;
-              if (id && !isSubagent && existingOwner && existingOwner.instanceId !== instanceId) {
-                // Another live instance already owns this root (e.g., started via
-                // tool.execute.after on instance A before a delayed `session.created`
-                // reached instance B): suppress duplicate start and preserve owner,
-                // while still allowing same-instance session resume (`L2`).
-                continue;
-              }
-              if (id) closedSessions.delete(id);
+              const id = str(ev.data?.sessionID);
+              if (!id) continue;
+              const parentID = str(ev.data?.parentID);
+              const agentType = str(ev.data?.agent);
               rememberDir(id, evDir);
-              if (id) startedRoots.set(id, instanceId);
-              const base = withResolvedDirectory(ev, evDir);
-              if (isSubagent) void brot("session-created", base, false);
-              else if (id) {
-                const old = clearedFrom(id, evDir, instanceId);
-                keepContextIfAlive(
-                  id,
-                  await brot("session-created", old ? { ...base, clearedFrom: old } : base, true),
-                );
+              addBounded(seenSessions, id, MAX_TRACKED_SESSIONS);
+              if (parentID) {
+                void send("session-created", {
+                  session: id,
+                  cwd: evDir,
+                  evidence: { is_subagent: true, parent_session: parentID, ...(agentType ? { agent_type: agentType } : {}) },
+                  harnessFields: { event_type: "session.created" },
+                }, false);
+              } else {
+                const out = await send("session-created", {
+                  session: id,
+                  cwd: evDir,
+                  evidence: { source: "startup", synthetic: false },
+                  harnessFields: { event_type: "session.created" },
+                }, true);
+                if (seenSessions.has(id)) keepContext(id, out);
               }
             } else if (type === "session.forked") {
-              const id = ev.data && ev.data.sessionID;
-              if (id && !startedRoots.has(id)) {
-                startedRoots.set(id, instanceId);
-                trackInstanceRoot(id, evDir);
-                const base = withResolvedDirectory(ev, evDir);
-                keepContextIfAlive(id, await brot("session-forked", base, true));
-              }
-            } else if (type === "session.deleted") {
-              const id = ev.data && ev.data.sessionID;
-              if (id) {
-                evictSessionState(id);
-              }
-              void brot("session-deleted", ev, false);
-            } else if (type === "location.shutdown") {
-              const roots = [...liveRootsFor(evDir)];
-              liveRootsByDir.delete(dirKey(evDir));
-              for (const sid of roots) {
-                evictSessionState(sid);
-                void brot("location-shutdown", evDir ? { sessionID: sid, directory: evDir } : { sessionID: sid }, false);
-              }
-            } else if (type === "session.compaction.ended") {
-              const id = ev.data && ev.data.sessionID;
+              const id = str(ev.data?.sessionID);
+              if (!id || seenSessions.has(id)) continue;
+              addBounded(seenSessions, id, MAX_TRACKED_SESSIONS);
               rememberDir(id, evDir);
-              if (id) keepContextIfAlive(id, await brot("post-compact", ev, true));
-              else void brot("post-compact", ev, false);
-            } else if (
-              typeof type === "string" &&
-              type.startsWith("session.execution.") &&
-              type !== "session.execution.started"
-            ) {
-              void brot("execution-ended", ev, false);
+              const parentID = str(ev.forkedFrom) || str(ev.data?.parentID);
+              const out = await send("session-forked", {
+                session: id,
+                cwd: evDir,
+                evidence: { source: "fork", ...(parentID && parentID !== id ? { forked_from: parentID } : {}) },
+                harnessFields: { event_type: "session.forked" },
+              }, true);
+              if (seenSessions.has(id)) keepContext(id, out);
+            } else if (type === "session.deleted") {
+              const id = str(ev.data?.sessionID) || str(ev.data?.info?.id);
+              if (!id) continue;
+              pendingContext.delete(id);
+              sessionDirs.delete(id);
+              seenSessions.delete(id);
+              await send("session-deleted", {
+                session: id,
+                cwd: evDir,
+                evidence: { reason: "deleted" },
+                harnessFields: { event_type: "session.deleted" },
+              }, false);
+            } else if (type === "location.shutdown") {
+              if (!evDir) continue; // Directory-scoped InstanceShutdown requires absolute cwd (fail closed).
+              for (const [sid, dir] of sessionDirs) {
+                if (dir === evDir) {
+                  pendingContext.delete(sid);
+                  sessionDirs.delete(sid);
+                  seenSessions.delete(sid);
+                }
+              }
+              await send("location-shutdown", {
+                cwd: evDir,
+                evidence: { scope: "directory", reason: "shutdown" },
+                harnessFields: { event_type: "location.shutdown" },
+              }, false);
+            } else if (type === "session.compaction.ended") {
+              const id = str(ev.data?.sessionID) || str(ev.sessionID);
+              if (!id) continue;
+              rememberDir(id, evDir);
+              const reason = str(ev.data?.reason);
+              keepContext(id, await send("post-compact", {
+                session: id,
+                cwd: evDir,
+                evidence: {},
+                harnessFields: { event_type: "session.compaction.ended", ...(reason ? { reason } : {}) },
+              }, true));
+            } else if (typeof type === "string" && type.startsWith("session.execution.") && type !== "session.execution.started") {
+              const id = str(ev.data?.sessionID);
+              if (!id) continue;
+              const suffix = type.slice("session.execution.".length);
+              const dataReason = str(ev.data?.reason);
+              const isShutdown = suffix === "interrupted" && dataReason === "shutdown";
+              const reason = isShutdown
+                ? "shutdown"
+                : dataReason && dataReason !== "shutdown"
+                  ? dataReason
+                  : suffix || undefined;
+              void send("execution-ended", {
+                session: id,
+                cwd: evDir,
+                evidence: { ...(reason ? { reason } : {}), ...(isShutdown ? { shutdown: true } : {}) },
+                harnessFields: {
+                  event_type: type,
+                  ...(dataReason && dataReason !== reason ? { raw_reason: dataReason } : {}),
+                },
+              }, false);
             }
           } catch {}
         }
@@ -377,142 +428,127 @@ export default {
     })();
 
     ctx.tool.hook("execute.before", async (e) => {
-      if (!e) return;
-      const directory = resolveEventDirectory(ctx, e);
+      if (!e || disposed) return;
+      const directory = resolveDir(e);
       if (e.tool === "write") {
-        // Pre-stat write target in-process using the exact same absolute-path
-        // precedence as `crates/core/src/hook/opencode.rs` (`M3`, `NEW-M1`).
-        const rawPath = e.input && typeof e.input.path === "string" ? e.input.path : "";
-        if (rawPath) {
-          const full = path.isAbsolute(rawPath)
-            ? rawPath
-            : directory
-              ? path.resolve(directory, rawPath)
-              : "";
-          if (full) {
-            if (writeExistedBefore.size >= MAX_WRITE_STAT_KEYS) {
-              const oldest = writeExistedBefore.keys().next().value;
-              if (oldest !== undefined) writeExistedBefore.delete(oldest);
-            }
-            let existed;
-            try {
-              fs.lstatSync(full);
-              existed = true;
-            } catch (err) {
-              if (err && err.code === "ENOENT") {
-                existed = false;
-              }
-            }
-            if (typeof existed === "boolean") {
-              writeExistedBefore.set(writeStatKey(e, directory), existed);
-            }
-          }
+        const full = resolveWritePath(e, directory);
+        if (full) {
+          let existed;
+          try { fs.lstatSync(full); existed = true; } catch (err) { if (err?.code === "ENOENT") existed = false; }
+          if (typeof existed === "boolean") setBounded(writeExistedBefore, writeKey(e, full), existed, MAX_WRITE_STAT_KEYS);
         }
         return;
       }
       if (e.tool !== "shell") return;
-      const payload = withResolvedDirectory(e, directory);
-      const out = await brot("pre-tool", payload, true);
-      const parsed = parseDecision(out);
+      const session = str(e.sessionID);
+      if (!session) return;
+      rememberDir(session, directory);
+      const command = str(e.input?.command);
+      const workdir = str(e.input?.workdir);
+      const parsed = parseJsonObject(await send("pre-tool", {
+        session,
+        callId: callIdOf(e),
+        cwd: directory,
+        evidence: { kind: "shell", ...(command ? { command } : {}), ...(workdir ? { cwd: workdir } : {}) },
+        harnessFields: { tool: "shell" },
+      }, true));
       if (!parsed) return;
-      if (parsed.decision === "deny") {
-        throw new Error(
-          typeof parsed.reason === "string" && parsed.reason
-            ? parsed.reason
-            : "command blocked by pre-tool guard",
-        );
-      }
+      if (parsed.decision === "deny") throw new Error(str(parsed.reason) || "command blocked by pre-tool guard");
       if (parsed.decision === "warn") {
-        const msg =
-          (typeof parsed.context === "string" && parsed.context) ||
-          (typeof parsed.reason === "string" && parsed.reason) ||
-          "";
-        if (msg && e.sessionID) appendContextIfAlive(e.sessionID, msg);
+        const msg = str(parsed.context) || str(parsed.reason);
+        if (msg) appendContext(session, msg);
       }
     });
 
     ctx.tool.hook("execute.after", async (e) => {
-      if (!e) return;
-      const directory = resolveEventDirectory(ctx, e);
-      await startRoot(e.sessionID, directory);
-      let payload = withResolvedDirectory(e, directory);
-      if (e.tool === "write") {
-        const key = writeStatKey(e, directory);
-        if (writeExistedBefore.has(key)) {
-          const existedBefore = writeExistedBefore.get(key);
-          writeExistedBefore.delete(key);
-          if (payload.existedBefore === undefined) {
-            payload = { ...payload, existedBefore };
+      if (!e || disposed) return;
+      const session = str(e.sessionID);
+      if (!session) return;
+      const directory = resolveDir(e);
+      await startRoot(session, directory);
+      if (disposed || (e.tool !== "shell" && e.tool !== "write")) return;
+
+      const completed = e.status === "completed";
+      const status = str(e.status);
+      let evidence;
+      if (e.tool === "shell") {
+        const command = str(e.input?.command);
+        const workdir = str(e.input?.workdir);
+        const exitCode = exitCodeOf(e);
+        const output = shellOutputOf(e);
+        evidence = {
+          kind: "shell",
+          ...(command ? { command } : {}),
+          ...(workdir ? { cwd: workdir } : {}),
+          ...(exitCode !== undefined ? { exit_code: exitCode } : {}),
+          failed: !completed || exitCode !== 0,
+          exit_known: !completed || exitCode !== undefined,
+          ...(output ? { output } : {}),
+        };
+      } else {
+        const rawPath = str(e.input?.path);
+        const full = resolveWritePath(e, directory);
+        let existedBefore = typeof e.existedBefore === "boolean" ? e.existedBefore : undefined;
+        if (full) {
+          const key = writeKey(e, full);
+          if (writeExistedBefore.has(key)) {
+            const statted = writeExistedBefore.get(key);
+            writeExistedBefore.delete(key);
+            if (existedBefore === undefined) existedBefore = statted;
           }
         }
+        evidence = {
+          kind: "file-write",
+          ...(rawPath ? { path: rawPath } : {}),
+          ...(typeof existedBefore === "boolean" ? { existed_before: existedBefore } : {}),
+          failed: !completed,
+        };
       }
-      await brot("tool-after", payload, false);
+      await send("tool-after", {
+        session,
+        callId: callIdOf(e),
+        cwd: directory,
+        evidence,
+        harnessFields: { tool: e.tool, ...(status ? { status } : {}) },
+      }, false);
     });
 
     ctx.session.hook("fork", async (e) => {
-      if (!e || !e.sessionID || disposed || startedRoots.has(e.sessionID)) return;
-      startedRoots.set(e.sessionID, instanceId);
-      pendingForks.add(e.sessionID);
-      try {
-        const { forkedFrom, directory } = await resolveForkInfo(ctx, e);
-        if (
-          disposed ||
-          closedSessions.has(e.sessionID) ||
-          startedRoots.get(e.sessionID) !== instanceId
-        ) {
-          if (
-            pendingForks.delete(e.sessionID) &&
-            startedRoots.get(e.sessionID) === instanceId &&
-            !sessionOwners.has(e.sessionID)
-          ) {
-            startedRoots.delete(e.sessionID);
-          }
-          return;
-        }
-        trackInstanceRoot(e.sessionID, directory);
-        const payload = { sessionID: e.sessionID };
-        if (forkedFrom) payload.forkedFrom = forkedFrom;
-        if (directory) payload.directory = directory;
-        keepContextIfAlive(e.sessionID, await brot("session-forked", payload, true));
-      } finally {
-        pendingForks.delete(e.sessionID);
-      }
+      const id = str(e?.sessionID);
+      if (!id || disposed || seenSessions.has(id)) return;
+      addBounded(seenSessions, id, MAX_TRACKED_SESSIONS);
+      const { forkedFrom, directory } = await resolveForkInfo(e);
+      if (disposed || !seenSessions.has(id)) return;
+      rememberDir(id, directory);
+      const out = await send("session-forked", {
+        session: id,
+        cwd: directory,
+        evidence: { source: "fork", ...(forkedFrom && forkedFrom !== id ? { forked_from: forkedFrom } : {}) },
+        harnessFields: { hook: "session.fork" },
+      }, true);
+      if (seenSessions.has(id)) keepContext(id, out);
     });
 
     ctx.session.hook("context", (e) => {
-      const id = e && (e.sessionID || (e.session && e.session.id));
+      const id = str(e?.sessionID) || str(e?.session?.id);
       const list = id && pendingContext.get(id);
-      if (!list || list.length === 0 || !Array.isArray(e.system)) return;
+      if (!list || list.length === 0 || !Array.isArray(e?.system)) return;
       e.system.push({ type: "text", text: list.join("\n") });
       pendingContext.delete(id);
     });
 
     return () => {
+      if (disposed) return Promise.resolve();
       disposed = true;
       controller.abort();
-      for (const sid of pendingForks) {
-        if (startedRoots.get(sid) === instanceId && !sessionOwners.has(sid)) {
-          startedRoots.delete(sid);
-        }
-      }
-      pendingForks.clear();
-      // Only flush sessions currently owned by THIS plugin instance so disposing
-      // one instance never terminates another instance's sessions or sends
-      // duplicate shutdowns (`NEW-M2`, `L2`).
-      const owned = [];
-      for (const [sid, owner] of sessionOwners) {
-        if (owner.instanceId === instanceId) {
-          owned.push([sid, owner.dir]);
-        }
-      }
-      const pending = [];
-      for (const [sid, dir] of owned) {
-        evictSessionState(sid);
-        pending.push(
-          brot("location-shutdown", dir ? { sessionID: sid, directory: dir } : { sessionID: sid }, false),
-        );
-      }
-      return Promise.all(pending);
+      pendingContext.clear();
+      sessionDirs.clear();
+      writeExistedBefore.clear();
+      seenSessions.clear();
+      return send("location-shutdown", {
+        evidence: { scope: "instance", reason: "shutdown" },
+        harnessFields: { hook: "dispose" },
+      }, false);
     };
   },
 };
