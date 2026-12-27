@@ -84,7 +84,7 @@ The [`brot` skill](plugins/brot/skills/brot/SKILL.md) turns `brot` into a repeat
 - **Fills harness blind spots:** Registers artifacts hooks cannot capture—cloud resources (with print-only delete commands), scratch directories, custom objects, Muse and Pi file writes, and PRs created in Antigravity.
 - **Obeys `[clean] policy` and safety boundaries:** Checks `brot config view --show-origin -o json` and `brot object clean <id> --dry-run -o json` before cleanup; waits for explicit approval when your policy requires it; never passes `--on-behalf-of user --yes` without explicit approval in the session; never bypasses `hard-stop` or deny-list (`BROT505`) refusals; never runs `--force-agent` unless you ask (passing your words as `--reason`); and never runs `brot quarantine purge` unasked.
 - **Honest undo reporting:** Reports each cleaned object's actual mode, accepted soft risks, `preserved_branch` (for PRs), and exact undo/restore command returned by `brot`—never describing irreversible cloud deletes or ignored files as restorable.
-- **Progressive disclosure & thin wrapper (`brot 0.11+`):** [`SKILL.md`](plugins/brot/skills/brot/SKILL.md) is a ≤25-line thin facade carrying harness trigger boundaries (`session-loose-ends` carved out), `brot-managed-by: "plugin"` ownership metadata, the iron law against raw deletes, the `brot skill view -o table` + `../../compat.toml` bootstrap, and a safe fallback that withholds destructive cleanup if guidance cannot load. Detailed workflow topics (`registration`, `blockers`, `cleanup`, `degraded-modes`, `end-report`, `rules`, `cloud`) ship inside the `brot` binary and load on demand via `brot skill view <topic>`, so pure CLI upgrades keep agent guidance up to date without plugin re-trust churn.
+- **Progressive disclosure & thin wrapper (`brot 0.11+`):** [`SKILL.md`](plugins/brot/skills/brot/SKILL.md) is a ≤25-line thin facade generated one-way from `brot skill generate` carrying harness trigger boundaries (`session-loose-ends` carved out), `brot-managed-by: "plugin"` ownership metadata, the iron law against raw deletes, the `brot skill view -o table` + `brot skill compat -o json` (`guide-v1`, `hook-v1`) bootstrap, and a safe fallback that withholds destructive cleanup if guidance cannot load. Detailed workflow topics (`registration`, `blockers`, `cleanup`, `degraded-modes`, `end-report`, `rules`, `cloud`) ship inside the `brot` binary and load on demand via `brot skill view <topic>`, so pure CLI upgrades keep agent guidance up to date without plugin re-trust churn.
 
 For CLI flags, `brot skill install` / `status` / `uninstall`, full `brot_config.toml` configuration (`[clean] policy`, `[delete.mode-by-type]`, `[guard]` / `[guard.rules]` / `[[guard.custom-rules]]`, `[recognize]` / `[recognize.rules]` / `[[recognize.custom-rules]]` / `[recognize.parse]`), and `brot rule list|view|explain`, see [`smorinlabs/bitrot-sanitation`](https://github.com/smorinlabs/bitrot-sanitation#configuration).
 
@@ -121,12 +121,13 @@ You always install the **`brot` CLI** first, then pick your integration mode (le
 
 ### 1. Prerequisite: Install `brot`
 
-Installing this plugin does **not** install `brot`. Install the CLI from [`smorinlabs/bitrot-sanitation`](https://github.com/smorinlabs/bitrot-sanitation) first (supported range in [`plugins/brot/compat.toml`](plugins/brot/compat.toml)):
+Installing this plugin does **not** install `brot`. Install the CLI from [`smorinlabs/bitrot-sanitation`](https://github.com/smorinlabs/bitrot-sanitation) first (required capabilities in [`plugins/brot/compat.toml`](plugins/brot/compat.toml)):
 
 ```sh
 cargo install --git https://github.com/smorinlabs/bitrot-sanitation.git --locked
-brot --version -o json   # verify version, schema_version, and capabilities
-brot doctor --fix        # on a fresh install, initialize brot.db before your first session
+brot skill compat -o json  # verify required capabilities (guide-v1, hook-v1) and optional hook-v2
+brot --version -o json     # inspect version, schema_version, and full capability list
+brot doctor --fix          # on a fresh install, initialize brot.db before your first session
 ```
 
 *(On an existing installation or after upgrading `brot`, run report-only `brot doctor` first—`brot doctor --fix` also updates statuses and recovers interrupted cleans/purges machine-wide.)*
@@ -247,7 +248,7 @@ See **[`docs/installation.md#mode-b-hooks-only-no-skill`](docs/installation.md#m
 
 #### Mode C: Skill Only (No Hooks)
 
-Clone this repo (or point `CLONE_DIR` to an existing clone's absolute path) and **symlink** [`plugins/brot/skills/brot`](plugins/brot/skills/brot) so `../../compat.toml` stays resolvable and `git pull` updates the skill in place:
+Clone this repo (or point `CLONE_DIR` to an existing clone's absolute path) and **symlink** [`plugins/brot/skills/brot`](plugins/brot/skills/brot) so `git pull` updates the skill in place:
 
 ```sh
 CLONE_DIR="$PWD/bitrot-sanitation-skill"
@@ -329,9 +330,11 @@ For **Mode B (Hooks only)** and **Mode C (Skill only)** upgrade/uninstall steps�
 ## Development
 
 ```sh
-just gen        # regenerate Claude Code, Codex, and Antigravity manifests (harness-kit)
-just gen-check  # fail if any generated manifest is stale
-just test       # hook text, thin-wrapper & CLI parity, Antigravity & Borg One structure, missing-brot guard, versions, OpenCode, Pi & DeepSeek Harness modules
+just gen             # regenerate Claude Code, Codex, and Antigravity manifests (harness-kit)
+just gen-check       # fail if any harness-kit generated manifest is stale
+just gen-brot        # regenerate canonical SKILL.md, compat.toml, and declarative hooks one-way from brot CLI
+just gen-brot-check  # fail if brot-generated plugin assets drift from brot CLI or git
+just test            # hook text, thin-wrapper & CLI parity, Antigravity & Borg One structure, missing-brot guard, versions, OpenCode, Pi & DeepSeek Harness modules
 BROT_FIXTURES=<brot-checkout>/tests/fixtures/hooks just test   # also replay captured payloads
 agy plugin validate ./plugins/brot   # 0 errors (warns only on Claude's hooks/hooks.json)
 borg1 skills validate ./plugins/brot/skills/brot  # validate Agent Skill frontmatter in Borg One (when borg1 is installed)

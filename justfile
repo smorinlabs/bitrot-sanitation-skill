@@ -6,6 +6,17 @@ gen:
 gen-check:
     uv run harness-kit gen --check
 
+# regenerate canonical plugin SKILL.md, compat.toml, and declarative hooks one-way from brot CLI
+gen-brot:
+    "${BROT_BIN:-brot}" skill generate --target plugin --group skill --group compat --group hooks --out plugins/brot
+
+# fail if generated plugin SKILL.md, compat.toml, or declarative hooks drift from brot CLI or git
+gen-brot-check:
+    #!/usr/bin/env sh
+    set -eu
+    "${BROT_BIN:-brot}" skill generate --target plugin --group skill --group compat --group hooks --out plugins/brot --check
+    git diff --exit-code -- plugins/brot/skills/brot/SKILL.md plugins/brot/compat.toml plugins/brot/hooks plugins/brot/hooks.json
+
 # thin-wrapper contract and (when compatible BROT_BIN/PATH exists) live CLI parity
 parity:
     python3 -I tests/parity.py
@@ -68,6 +79,8 @@ ci-local *args:
         "plugins/brot/hooks/codex-hooks.json",
         "plugins/brot/hooks/antigravity-hooks.json",
         "plugins/brot/hooks.json",
+        "plugins/brot/hooks/borg1-hooks.toml",
+        "plugins/brot/hooks/muse-hooks.json",
         "plugins/brot/.muse-plugin/plugin.json",
     ]
     def git_bytes(ref, path):

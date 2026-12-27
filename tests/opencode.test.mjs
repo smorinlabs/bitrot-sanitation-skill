@@ -787,7 +787,7 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
         };
         let activeAlias = "main";
 
-        const initRes = spawnSync(brotBin, ["session", "list", "-o", "json"], {
+        const initRes = spawnSync(brotBin, ["doctor", "--fix"], {
           cwd: repo,
           env: { ...process.env, OPENCODE_SESSION_ID: sessionIds.main },
           stdio: "pipe",
@@ -1003,9 +1003,23 @@ test("eval corpus replay (all Schema v2 scenarios) through real brot.js + real b
             for (const item of expect.objects_closed || []) {
               const oid = Number(findObjId(item.spec).replace("obj_", ""));
               const row = queryDb(db, (d) =>
-                d.prepare("SELECT status, close_verified, close_rule, close_prior_status, close_bypass FROM objects WHERE id = ?").get(oid),
+                d
+                  .prepare(
+                    "SELECT status, close_verified, close_rule, close_prior_status, close_bypass, observed_state, observed_confidence, ledger_state FROM objects WHERE id = ?",
+                  )
+                  .get(oid),
               );
-              assert.equal(row.status, "cleaned", `${label}: closed status for ${item.spec}`);
+              if (item.verified === "unverified") {
+                assert.equal(row.status, item.prior_status ?? "active", `${label}: unverified closed status for ${item.spec}`);
+                assert.equal(row.ledger_state, "none", `${label}: unverified ledger_state for ${item.spec}`);
+                assert.equal(row.observed_state, "absent", `${label}: unverified observed_state for ${item.spec}`);
+                assert.equal(row.observed_confidence, "unverified", `${label}: unverified observed_confidence for ${item.spec}`);
+              } else {
+                assert.equal(row.status, "cleaned", `${label}: closed status for ${item.spec}`);
+                assert.equal(row.ledger_state, "disposed", `${label}: verified ledger_state for ${item.spec}`);
+                assert.equal(row.observed_state, "absent", `${label}: verified observed_state for ${item.spec}`);
+                assert.equal(row.observed_confidence, "verified", `${label}: verified observed_confidence for ${item.spec}`);
+              }
               assert.equal(row.close_verified, item.verified, `${label}: close_verified for ${item.spec}`);
               assert.equal(row.close_rule, item.rule_code, `${label}: close_rule for ${item.spec}`);
               if (item.prior_status !== undefined) {

@@ -60,6 +60,13 @@ jobs:
       - name: Build pinned brot binary from core checkout
         working-directory: core
         run: cargo build --locked --bin brot
+      - name: Generated plugin assets match pinned brot binary (zero drift)
+        working-directory: skill
+        run: |
+          BROT_BIN="$GITHUB_WORKSPACE/core/target/debug/brot"
+          export BROT_BIN
+          export PATH="$GITHUB_WORKSPACE/core/target/debug:$PATH"
+          just gen-brot-check
       - name: Run Layer C plugin + fixture + corpus replay + live parity
         working-directory: skill
         env:

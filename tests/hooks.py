@@ -76,6 +76,7 @@ EXPECTED = {
 OPENCODE_PKG = PLUGIN / "opencode" / "package.json"
 DEEPSEEK_PKG = PLUGIN / "deepseek-harness" / "package.json"
 MUSE = PLUGIN / ".muse-plugin" / "plugin.json"
+MUSE_HOOKS = PLUGIN / "hooks" / "muse-hooks.json"
 failures = []
 
 def fail(msg):
@@ -139,6 +140,13 @@ def test_text():
                 fail(f"{harness} {event}: command not in the guarded form: {cmd!r}")
             elif m.groups() != (harness, want.get(event)):
                 fail(f"{harness} {event}: names {m.groups()}, want {(harness, want.get(event))}")
+    if not MUSE_HOOKS.is_file():
+        fail(f"muse: missing generated fragment {MUSE_HOOKS.relative_to(ROOT)}")
+    else:
+        frag = json.loads(MUSE_HOOKS.read_text())
+        manifest_hooks = json.loads(MUSE.read_text())["capabilities"]["hooks"]
+        if frag.get("hooks") != manifest_hooks:
+            fail("muse: hooks/muse-hooks.json drifted from .muse-plugin/plugin.json capabilities.hooks")
     print("ok   text" if not failures else "done text")
 
 def test_antigravity_structure():
@@ -293,7 +301,7 @@ def test_stability():
     if os.environ.get("HOOK_CHANGE_FLAGGED") == "1":
         print("skip stability: HOOK_CHANGE_FLAGGED=1")
         return
-    for f in list(FILES.values()) + [AGY_SRC, AGY_GEN, BORG1, MUSE]:
+    for f in list(FILES.values()) + [AGY_SRC, AGY_GEN, BORG1, MUSE_HOOKS, MUSE]:
         rel = f.relative_to(ROOT).as_posix()
         old = subprocess.run(["git", "-C", str(ROOT), "show", f"{tags[0]}:{rel}"], capture_output=True)
         if old.returncode != 0:
@@ -311,7 +319,7 @@ def brot_supports_harness(harness, tmp, base_env):
     """Return True if the installed brot binary recognizes `harness`."""
     probe_db = tmp / f"probe-{harness}.db"
     probe_env = dict(base_env, BROT_DB=str(probe_db))
-    subprocess.run(["brot", "object", "list"], env=probe_env, capture_output=True, check=True)
+    subprocess.run(["brot", "doctor", "--fix"], env=probe_env, capture_output=True, check=True)
     p = subprocess.run(["brot", "hook", harness, "probe-support"],
                        input=b"{}", env=probe_env, capture_output=True)
     if p.returncode != 0:
@@ -330,61 +338,60 @@ def test_replay():
     if not shutil.which("brot"):
         fail("replay: BROT_FIXTURES is set but brot is not on PATH")
         return
-    tmp = Path(tempfile.mkdtemp())
-    db = tmp / "brot.db"
-    env = dict(os.environ, BROT_DB=str(db), XDG_STATE_HOME=str(tmp / "state"),
-               XDG_CONFIG_HOME=str(tmp / "config"))
-    env.pop("BROT_SESSION", None)
-    subprocess.run(["brot", "object", "list"], env=env, capture_output=True, check=True)
-    n = 0
-    for harness in EXPECTED:
-        cmds = commands(harness)
-        harness_dir = Path(fixtures) / harness
-        fx_files = [
-            fx for fx in sorted(harness_dir.glob("*.json"))
-            if not fx.name.endswith(".env.json") and fx.name.split(".")[0] in cmds
-        ] if harness_dir.is_dir() else []
-        if harness == "borg1":
-            if not fx_files:
-                print(f"skip replay (borg1): no fixtures in {harness_dir}")
-                continue
-            if not brot_supports_harness("borg1", tmp, env):
-                print("skip replay (borg1): installed brot does not support harness 'borg1' yet")
-                continue
-        for fx in fx_files:
-            event = fx.name.split(".")[0]
-            con = sqlite3.connect(db)
-            prev_id = con.execute("SELECT COALESCE(MAX(id), 0) FROM hook_events").fetchone()[0]
-            con.close()
-            p = subprocess.run(cmds[event], input=fx.read_bytes(),
-                               env=env, capture_output=True)
-            con = sqlite3.connect(db)
-            row = con.execute(
-                "SELECT harness, event, outcome FROM hook_events WHERE id > ? ORDER BY id DESC LIMIT 1",
-                (prev_id,),
-            ).fetchone()
-            con.close()
-            want = (harness, EXPECTED[harness][event])
-            if p.returncode != 0:
-                fail(f"replay {harness}/{fx.name}: exit {p.returncode}")
-            elif not row or row[:2] != want:
-                fail(f"replay {harness}/{fx.name}: last hook event {row}, want {want}")
-            elif row[2] == "error":
-                fail(f"replay {harness}/{fx.name}: outcome error")
-            elif harness == "antigravity":
-                if p.stderr:
-                    fail(f"replay {harness}/{fx.name}: non-empty stderr {p.stderr!r}")
-                try:
-                    parsed_out = json.loads(p.stdout)
-                except json.JSONDecodeError as e:
-                    fail(f"replay {harness}/{fx.name}: stdout not valid JSON ({e}): {p.stdout!r}")
-                else:
-                    if not isinstance(parsed_out, dict):
-                        fail(f"replay {harness}/{fx.name}: stdout JSON not an object: {parsed_out!r}")
-            elif harness == "borg1":
-                if p.stderr:
-                    fail(f"replay {harness}/{fx.name}: non-empty stderr {p.stderr!r}")
-                elif p.stdout:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        home = tmp / "home"
+        home.mkdir()
+        db = tmp / "brot.db"
+        env = dict(
+            os.environ,
+            HOME=str(home),
+            BROT_DB=str(db),
+            XDG_DATA_HOME=str(tmp / "data"),
+            XDG_STATE_HOME=str(tmp / "state"),
+            XDG_CONFIG_HOME=str(tmp / "config"),
+        )
+        env.pop("BROT_SESSION", None)
+        env.pop("BROT_CONFIG", None)
+        subprocess.run(["brot", "doctor", "--fix"], env=env, capture_output=True, check=True)
+        n = 0
+        for harness in EXPECTED:
+            cmds = commands(harness)
+            harness_dir = Path(fixtures) / harness
+            fx_files = [
+                fx for fx in sorted(harness_dir.glob("*.json"))
+                if not fx.name.endswith(".env.json") and fx.name.split(".")[0] in cmds
+            ] if harness_dir.is_dir() else []
+            if harness == "borg1":
+                if not fx_files:
+                    print(f"skip replay (borg1): no fixtures in {harness_dir}")
+                    continue
+                if not brot_supports_harness("borg1", tmp, env):
+                    print("skip replay (borg1): installed brot does not support harness 'borg1' yet")
+                    continue
+            for fx in fx_files:
+                event = fx.name.split(".")[0]
+                con = sqlite3.connect(db)
+                prev_id = con.execute("SELECT COALESCE(MAX(id), 0) FROM hook_events").fetchone()[0]
+                con.close()
+                p = subprocess.run(cmds[event], input=fx.read_bytes(),
+                                   env=env, capture_output=True)
+                con = sqlite3.connect(db)
+                row = con.execute(
+                    "SELECT harness, event, outcome FROM hook_events WHERE id > ? ORDER BY id DESC LIMIT 1",
+                    (prev_id,),
+                ).fetchone()
+                con.close()
+                want = (harness, EXPECTED[harness][event])
+                if p.returncode != 0:
+                    fail(f"replay {harness}/{fx.name}: exit {p.returncode}")
+                elif not row or row[:2] != want:
+                    fail(f"replay {harness}/{fx.name}: last hook event {row}, want {want}")
+                elif row[2] == "error":
+                    fail(f"replay {harness}/{fx.name}: outcome error")
+                elif harness == "antigravity":
+                    if p.stderr:
+                        fail(f"replay {harness}/{fx.name}: non-empty stderr {p.stderr!r}")
                     try:
                         parsed_out = json.loads(p.stdout)
                     except json.JSONDecodeError as e:
@@ -392,8 +399,19 @@ def test_replay():
                     else:
                         if not isinstance(parsed_out, dict):
                             fail(f"replay {harness}/{fx.name}: stdout JSON not an object: {parsed_out!r}")
-            n += 1
-    print(f"ok   replay ({n} payloads)" if len(failures) == before else f"done replay ({n} payloads)")
+                elif harness == "borg1":
+                    if p.stderr:
+                        fail(f"replay {harness}/{fx.name}: non-empty stderr {p.stderr!r}")
+                    elif p.stdout:
+                        try:
+                            parsed_out = json.loads(p.stdout)
+                        except json.JSONDecodeError as e:
+                            fail(f"replay {harness}/{fx.name}: stdout not valid JSON ({e}): {p.stdout!r}")
+                        else:
+                            if not isinstance(parsed_out, dict):
+                                fail(f"replay {harness}/{fx.name}: stdout JSON not an object: {parsed_out!r}")
+                n += 1
+        print(f"ok   replay ({n} payloads)" if len(failures) == before else f"done replay ({n} payloads)")
 
 def test_versions():
     before = len(failures)

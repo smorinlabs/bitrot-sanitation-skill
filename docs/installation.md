@@ -29,7 +29,8 @@ Installing this plugin does **not** install the `brot` binary. Install `brot` fr
 # Directly from GitHub (or `cargo install --path . --locked` from a local checkout)
 cargo install --git https://github.com/smorinlabs/bitrot-sanitation.git --locked
 
-# Confirm version, schema_version, and capabilities match plugins/brot/compat.toml
+# Confirm required capabilities (guide-v1, hook-v1) match plugins/brot/compat.toml
+brot skill compat -o json
 brot --version -o json
 
 # On a fresh install, initialize brot.db before your first harness session
@@ -257,7 +258,7 @@ Wire only the hook definitions for your harness:
   ln -s "$CLONE_DIR/plugins/brot/opencode" ~/.config/opencode/plugins/brot
   ```
   - *Upgrade / Uninstall:* `opencode plugin update brot-opencode` / `opencode plugin remove brot-opencode` (or `git -C "$CLONE_DIR" pull` / remove `~/.config/opencode/plugins/brot` for symlinked installs).
-- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support, which landed in `0.11.0` (`brot <= 0.10.0` silently ignores `brot hook pi`); this plugin release also requires `compat.toml`'s `>=0.12.0, <0.13.0`. Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
+- **Pi:** requires a `brot` build with native `pi` (`Harness::Pi`) support (landed in `0.11.0`; `brot <= 0.10.0` silently ignores `brot hook pi`) and the required capabilities in `compat.toml` (`guide-v1`, `hook-v1`, satisfied by `brot 0.13.0+`). Clone (or skip `git clone` and set `CLONE_DIR` to your existing clone's absolute path) and symlink only the extension module (skip `skills/brot`):
   ```sh
   CLONE_DIR="$PWD/bitrot-sanitation-skill"
   git clone https://github.com/smorinlabs/bitrot-sanitation-skill.git "$CLONE_DIR"
@@ -295,7 +296,7 @@ For complete inline JSON/TOML blocks ready to copy-paste, see [`plugins/brot/hoo
 
 Use this mode if hooks are restricted in your environment, you want zero hook approval steps, or you use an Agent Skills client without a `brot` hook adapter.
 
-Clone this repo (or skip `git clone` and point `CLONE_DIR` to your existing clone's absolute path) and **symlink** [`plugins/brot/skills/brot`](../plugins/brot/skills/brot) into your agent's skills directory. Symlinking (rather than copying) keeps [`plugins/brot/compat.toml`](../plugins/brot/compat.toml) resolvable at `../../compat.toml` when the skill checks `brot`'s version range, and ensures `git pull` updates the skill in place:
+Clone this repo (or skip `git clone` and point `CLONE_DIR` to your existing clone's absolute path) and **symlink** [`plugins/brot/skills/brot`](../plugins/brot/skills/brot) into your agent's skills directory so `git pull` updates the skill in place:
 
 ```sh
 CLONE_DIR="$PWD/bitrot-sanitation-skill"
@@ -336,7 +337,7 @@ ln -s "$CLONE_DIR/plugins/brot/skills/brot" ~/.config/opencode/skills/brot
 
 *(Muse also supports `muse skills install` / `muse skills list` in addition to shared `~/.agents/skills` discovery.)*
 
-> **If you copy instead of symlink:** copying only `plugins/brot/skills/brot` removes `../../compat.toml`, so the stub's once-per-session `compat.toml` version-range check will not find `compat.toml`, and `git pull` will not update your copy. Keep `compat.toml` two levels above the copied `skills/brot/` directory (or verify `brot --version -o json` manually against `>=0.12.0, <0.13.0`) and re-copy after pulling updates. (Or use `brot skill install --skill-only` to let the CLI manage thin stubs directly.)
+> **If you copy instead of symlink:** the stub checks capabilities directly via `brot skill compat -o json` (so copying `plugins/brot/skills/brot` no longer breaks capability checks), but `git pull` will not update your copy—re-copy after pulling updates (or use `brot skill install --skill-only` to let the CLI manage thin stubs directly).
 
 **What changes without hooks:**
 - The agent registers objects explicitly with `brot object register` instead of relying on automatic post-tool capture.
@@ -387,8 +388,8 @@ If the registration has no session ID or points to a different session, inspect 
 
 `brot doctor` does not check whether your harness loaded the `brot` skill. Confirm discovery explicitly:
 - Inspect your harness's loaded plugins/skills (for example `agy plugin list`, `borg1 skills list`, `muse skills list`, or your harness's skill/plugin menu).
-- **Plugin-managed or Mode C symlinked installs (`brot-managed-by: "plugin"`):** start a session and ask the agent: *"Check `brot` status for this session."* Confirm the agent runs `brot skill view -o table` (verifying full guide content loads, not just a slug), compares `brot --version -o json` against `../../compat.toml` (`>=0.12.0, <0.13.0`), and uses `brot` commands rather than inspecting the filesystem raw.
-- **CLI-managed installs (`brot skill install` / `--skill-only`, `brot-managed-by: "cli"`):** start a session and ask *"Check `brot` status for this session."* Confirm the agent runs `brot skill view -o table` (loading full guide content directly from the installed `brot` binary — CLI-managed stubs intentionally omit the `../../compat.toml` check) and uses `brot` commands rather than inspecting the filesystem raw.
+- **Plugin-managed or Mode C symlinked installs (`brot-managed-by: "plugin"`):** start a session and ask the agent: *"Check `brot` status for this session."* Confirm the agent runs `brot skill view -o table` (verifying full guide content loads, not just a slug), verifies `guide-v1` and `hook-v1` via `brot skill compat -o json` (or `brot --version -o json`), and uses `brot` commands rather than inspecting the filesystem raw.
+- **CLI-managed installs (`brot skill install` / `--skill-only`, `brot-managed-by: "cli"`):** start a session and ask *"Check `brot` status for this session."* Confirm the agent runs `brot skill view -o table` (loading full guide content directly from the installed `brot` binary) and uses `brot` commands rather than inspecting the filesystem raw.
 
 ### 4. Check merged configuration (optional)
 
