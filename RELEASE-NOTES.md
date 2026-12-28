@@ -1,5 +1,19 @@
 # Release notes
 
+## v0.6.0 (2026-12-27)
+
+**Capability-based `compat.toml` (`guide-v1`, `hook-v1`, optional `hook-v2`); OpenCode, Pi, and DeepSeek Harness shims require `brot >= 0.13.0` (`hook-v2`).** All five pre-existing declarative hook files (`plugins/brot/hooks/{hooks.json,codex-hooks.json,antigravity-hooks.json,borg1-hooks.toml}`, `plugins/brot/hooks.json`) and `.muse-plugin/plugin.json` `capabilities.hooks` are byte-identical to `v0.5.0` (`HC-06a`), with canonical `plugins/brot/hooks/muse-hooks.json` added in lockstep.
+
+### Added
+- **One-way asset generation & CI drift check (PR #38):** added `just gen-brot` (`brot skill generate --target plugin --group skill --group compat --group hooks --out plugins/brot`) and `just gen-brot-check`, wired into `.github/workflows/ci.yml` (`corpus-replay`), plus canonical `plugins/brot/hooks/muse-hooks.json` verified equal to `.muse-plugin/plugin.json` `capabilities.hooks`.
+
+### Changed
+- **Deterministic capability negotiation (`DS-03`, PR #38):** replaced `plugins/brot/compat.toml`'s `<0.13.0` semver cap with `schema_version = 1`, `required_capabilities = ["guide-v1", "hook-v1"]`, `optional_capabilities = ["hook-v2"]`; regenerated `plugins/brot/skills/brot/SKILL.md` (preserving `v0.5.0`'s A/B-tested Candidate v2 description while verifying `brot skill compat -o json`); removed ~702 lines of custom YAML/TOML/semver parsers from `tests/parity.py` in favor of stdlib `tomllib`, `brot skill compat -o json`, and `brot skill generate --check`.
+- **OpenCode `"v": 2` thin shim (PR #39):** migrated `plugins/brot/opencode/brot.js` (zero dependencies) onto the versioned `"v": 2` structured stdin JSON hook envelope (`instance_id`, `call_id`, `cwd`, `pid`, `evidence`, `harness_fields`), offloading multi-instance deduplication, `same-instance-clear` `/clear` lineage, and `InstanceShutdown` ownership to `brot 0.13.0+` / SQLite while retaining host-forced OpenCode callbacks (`pendingContext` queue, `write` pre-stat, fail-open `pre-tool` deny/warn).
+- **Pi & DeepSeek Harness `"v": 2` thin shims (PR #40):** migrated `plugins/brot/pi/brot.ts` and `plugins/brot/deepseek-harness/brot.mjs` (both zero dependencies) onto `"v": 2` structured stdin JSON envelopes with per-instance UUID `instance_id`s, SQLite-backed `same-instance-clear` / `InstanceShutdown` handling, bounded output/timeout guards, and live real-`brot` SQLite E2E coverage in `tests/pi.test.mjs` and `tests/deepseek-harness.test.mjs`.
+
+> **Re-approval required for this plugin upgrade (DS-05):** this release changes files inside `plugins/brot/` (`skills/brot/SKILL.md`, `compat.toml`, new `hooks/muse-hooks.json`, `opencode/brot.js`, `pi/brot.ts`, `deepseek-harness/brot.mjs`, and the bumped plugin manifests), so Codex and Muse require re-trusting / re-approving on upgrade.
+
 ## v0.5.0 (2026-12-20)
 
 **Requires `brot` `>=0.12.0, <0.13.0`.** Hook definitions are unchanged on every harness since `v0.4.0` (`plugins/brot/hooks/`, `plugins/brot/hooks.json`, and the Muse manifest's hooks are byte-identical).
